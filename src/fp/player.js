@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { moveWithColliders } from './logic.js';
 
 export class PlayerController {
-  constructor(camera, domElement, { colliders, bounds, start = { x: 5.5, z: 4.5 } }) {
+  constructor(camera, domElement, { colliders, bounds, start = { x: 2.8, z: 3.7 } }) {
     this.camera = camera;
     this.dom = domElement;
     this.colliders = colliders;
