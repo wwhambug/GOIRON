@@ -118,6 +118,65 @@ export class GameEngine {
   }
 
   /**
+   * FP 노가다 모드: 부품이 차에서 떨어져 바닥에 물리로 떨어진다.
+   * 창고에 바로 들어가지 않는다 — 주워서 저울(판매)이나 창고로
+   * 직접 운반해야 한다. 완파 시 car:destroyed/car:spawned는 동일하게 뜬다.
+   * @returns 떨어진 부품 정보 또는 null
+   */
+  detachPartPhysical(partId) {
+    const car = this.currentCar;
+    if (!car) return null;
+    const part = car.parts.find((p) => p.partId === partId && !p.detached);
+    if (!part) return null;
+    part.detached = true;
+    part.hp = 0;
+    bus.emit('part:detached-physical', {
+      partId: part.partId,
+      name: part.name,
+      material: part.material,
+      weightKg: part.weightKg,
+      rarity: part.rarity,
+    });
+    advanceTutorial(this.state);
+    if (isCarDestroyed(car)) this.#onCarDestroyed(car);
+    this.save();
+    return { ...part };
+  }
+
+  /** 저울 판매: 운반해 온 부품 하나를 무게×오늘 시세로 판다. */
+  sellPart({ material, weightKg }, date = new Date()) {
+    const earned = Math.floor(
+      weightKg * pricePerKg(this.state.seed, material, date) * this.stats().priceMultiplier,
+    );
+    this.state.money += earned;
+    this.#earn(earned, 'sell-part');
+    advanceTutorial(this.state);
+    this.save();
+    return { earned, soldKg: weightKg };
+  }
+
+  /** 창고 보관: 운반해 온 부품 하나를 창고에 넣는다 (초과분은 반환). */
+  storePart({ material, weightKg }) {
+    const result = storeScrap(this.state, material, weightKg);
+    bus.emit('scrap:changed', {
+      inventory: { ...this.state.inventory },
+      usedKg: warehouseUsedKg(this.state),
+      capacityKg: this.state.warehouseCapacityKg,
+      ...result,
+    });
+    advanceTutorial(this.state);
+    this.save();
+    return result;
+  }
+
+  /** 부품 하나의 오늘 예상 판매가 (저울 안내 표시용). */
+  partValue({ material, weightKg }, date = new Date()) {
+    return Math.floor(
+      weightKg * pricePerKg(this.state.seed, material, date) * this.stats().priceMultiplier,
+    );
+  }
+
+  /**
    * Hit a part on the current car with the current tool.
    * On detach, scrap flows through onPartDetached like the scene path.
    */
