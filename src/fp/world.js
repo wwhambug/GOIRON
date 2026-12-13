@@ -140,16 +140,27 @@ export function buildYard(scene) {
   yardSign.position.set(0, 2.9, minZ);
   group.add(yardSign);
 
-  /* 차 거치대 (원점): 레일 + 받침 블록 */
-  const stand = new THREE.Group();
-  for (const s of [-1, 1]) {
-    stand.add(box(4.6, 0.12, 0.22, 0x3c4147, { z: s * 0.72, y: 0.06, metal: 0.7, rough: 0.45 }));
-    for (const bx of [-1.5, 1.5]) {
-      stand.add(box(0.5, 0.34, 0.5, 0x8a7a5c, { x: bx, z: s * 0.72, y: 0.17 }));
+  /* 차 거치대 여러 대 — 무한한 자동차가 계속 입고되는 폐차장 */
+  const carSlots = [
+    { x: 0, z: 0.5, rotY: 0 },
+    { x: -7.5, z: 4.6, rotY: 0.35 },
+    { x: 7.5, z: 4.6, rotY: -0.35 },
+    { x: -4.2, z: -6.4, rotY: 0.18 },
+    { x: 4.2, z: -6.4, rotY: -0.18 },
+  ];
+  for (const slot of carSlots) {
+    const stand = new THREE.Group();
+    stand.position.set(slot.x, 0, slot.z);
+    stand.rotation.y = slot.rotY;
+    for (const s of [-1, 1]) {
+      stand.add(box(4.6, 0.12, 0.22, 0x3c4147, { z: s * 0.72, y: 0.06, metal: 0.7, rough: 0.45 }));
+      for (const bx of [-1.5, 1.5]) {
+        stand.add(box(0.5, 0.34, 0.5, 0x8a7a5c, { x: bx, z: s * 0.72, y: 0.17 }));
+      }
     }
+    group.add(stand);
+    colliders.push(aabb(slot.x, slot.z, 4.4, 2.3)); // 차 본체 (부품 작업은 팔 닿는 거리에서)
   }
-  group.add(stand);
-  colliders.push(aabb(0, 0, 4.4, 2.0)); // 차 본체 (부품 작업은 팔 닿는 거리에서)
 
   /* 저울/판매대 (동쪽) */
   const sellPos = new THREE.Vector3(10.5, 0, -4);
@@ -238,7 +249,7 @@ export function buildYard(scene) {
   /* 고철 더미들 */
   const rnd = seeded(777);
   const pileSpots = [
-    [-8, 6.5, 2.6], [7.5, 7, 3.0], [-13.5, 3.5, 2.2], [13.5, 5.5, 2.4], [-5, -8.5, 2.8], [6, -8.8, 2.5],
+    [-13.5, 7.5, 2.4], [13.5, 7.5, 2.4], [-14.5, -1, 2.0], [14.5, -8.5, 2.2], [-10.5, -9, 2.4], [10.5, -9.2, 2.2],
   ];
   const scrapColors = [0x6b4a33, 0x7a7f85, 0x8a5a3b, 0x555b61, 0x9c6b46];
   for (const [px, pz, pr] of pileSpots) {
@@ -289,7 +300,7 @@ export function buildYard(scene) {
     colliders.push(aabb(bx, bz, 0.7, 0.7));
   }
   const bench = new THREE.Group();
-  bench.position.set(4.6, 0, 4.8);
+  bench.position.set(0, 0, 8.6);
   bench.rotation.y = 0.5;
   bench.add(box(2.0, 0.1, 0.8, 0x7a6248, { y: 0.92 }));
   for (const [lx, lz] of [[-0.9, -0.3], [0.9, -0.3], [-0.9, 0.3], [0.9, 0.3]]) {
@@ -297,13 +308,17 @@ export function buildYard(scene) {
   }
   bench.add(box(0.62, 0.3, 0.34, 0xb03a2e, { x: -0.45, y: 1.12, metal: 0.4, rough: 0.5 })); // 공구함
   group.add(bench);
-  colliders.push(aabb(4.6, 4.8, 2.1, 1.0));
+  colliders.push(aabb(0, 8.6, 2.1, 1.0));
 
   return {
     group,
     colliders,
     bounds: YARD_BOUNDS,
-    carStand: new THREE.Vector3(0, 0.34, 0),
+    carStand: new THREE.Vector3(0, 0.34, 0.5),
+    carSlots: carSlots.map((slot) => ({
+      pos: new THREE.Vector3(slot.x, 0.34, slot.z),
+      rotY: slot.rotY,
+    })),
     stations: {
       sell: { pos: sellPos, radius: 3.4, label: '저울 · 판매' },
       warehouse: { pos: new THREE.Vector3(warehousePos.x + 1.6, 0, warehousePos.z + 1.6), radius: 3.4, label: '창고' },

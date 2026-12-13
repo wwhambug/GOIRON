@@ -7,9 +7,9 @@ import { dailyMultiplier, isSpikeTomorrow } from './economy.js';
  */
 
 export const TUTORIAL_STEPS = [
-  '어이, 신입. 내 차 긁어먹은 빚 1억, 핀셋 하나로 갚아봐라. 볼트부터 뜯어.',
+  '어이, 신입. 내 차 긁어먹은 빚 1억, 손톱깎이 하나로 갚아봐라. 부품 하나하나 갈아서 떨어뜨려.',
   '뜯은 고철은 창고에 쌓인다. 꽉 차기 전에 팔아라, 버려지는 게 아깝지도 않냐.',
-  '돈 모이면 렌치부터 사. 핀셋으로 엔진 블록 뜯겠다는 소리는 하지 말고.',
+  '돈 모이면 핀셋이랑 렌치부터 사. 손톱깎이로 엔진 블록 가르겠다는 소리는 하지 말고.',
   '스킬맵에서 갈래를 골라라. 파괴·시세·자동화·희귀, 욕심내다 이도 저도 안 된다.',
   '빚 갚는 거 잊지 마라. 이자 대신 내 잔소리가 붙는다.',
 ];
@@ -67,7 +67,7 @@ export function advanceTutorial(state) {
   let step = state.tutorialStep ?? 0;
   if (step === 0 && (state.carsDestroyed ?? 0) >= 1) step = 1;
   if (step === 1 && (state.totalEarned ?? 0) >= 10000) step = 2;
-  if (step === 2 && state.toolId !== 'tweezers') step = 3;
+  if (step === 2 && state.toolId !== 'nail-clipper') step = 3;
   if (step === 3 && (state.unlockedNodes?.length ?? 0) >= 1) step = 4;
   state.tutorialStep = step;
   return step;

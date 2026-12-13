@@ -7,7 +7,7 @@ export function createState(seed = 20261213) {
     debtRemaining: DEBT_TOTAL,
     inventory: Object.fromEntries(MATERIAL_IDS.map((id) => [id, 0])),
     warehouseCapacityKg: STARTING_WAREHOUSE_KG,
-    toolId: 'tweezers',
+    toolId: 'nail-clipper',
     skillPoints: 0,
     unlockedNodes: [],
     respecCount: 0,

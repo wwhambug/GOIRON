@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>폐차장 고철 게임 — 왕고철의 빚 1억 (1인칭 노가다)</title>
+  <title>폐차장 고철 게임 — 손톱깎이 개노가다 (왕고철의 빚 1억)</title>
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; overflow: hidden; background: #14120f; color: #f0ead9;
@@ -18,11 +18,22 @@
     #hud-money { font-size: 1.45rem; font-weight: 800; color: #ffd166; }
     #hud-debt { font-weight: 700; color: #ff9d7a; }
     #hud-tool { font-size: 0.85rem; color: #d8d0bd; margin-top: 0.15rem; }
-    #carry { right: 1rem; bottom: 1rem; min-width: 180px; font-size: 0.9rem; }
-    #carry .muted { color: #a89f8d; }
-    #carry .carry-total { margin-top: 0.3rem; font-weight: 800; color: #ffd166;
-      border-top: 1px dashed #4a4436; padding-top: 0.3rem; }
-    #help { left: 1rem; bottom: 1rem; font-size: 0.78rem; color: #cbbfa5; line-height: 1.55; }
+    #bag-hud { right: 1rem; top: 1rem; min-width: 190px; font-size: 0.88rem; }
+    #bag-hud .muted { color: #a89f8d; }
+    .hand-hud { bottom: 1rem; font-size: 0.92rem; font-weight: 700; }
+    #hand-left { left: 1rem; }
+    #hand-right { right: 1rem; }
+    .hand-cursor { position: fixed; left: 50%; top: 50%; z-index: 5; width: 22px; height: 22px;
+      border-radius: 50%; opacity: 0; pointer-events: none; }
+    #cursor-left { border: 2px solid #6ec1ff; }
+    #cursor-right { border: 2px solid #ffb35c; }
+    #pocket { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8;
+      display: none; min-width: 320px; max-width: 90vw; background: rgba(20,18,15,0.94);
+      border: 2px solid #f2b705; border-radius: 1rem; padding: 1.2rem; line-height: 1.65; }
+    #pocket.open { display: block; }
+    #pocket h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+    #pocket .muted { color: #a89f8d; font-size: .85rem; }
+    #help { left: 1rem; bottom: 4.2rem; font-size: 0.78rem; color: #cbbfa5; line-height: 1.55; }
 
     #crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       z-index: 5; color: #fff; font-size: 20px; text-shadow: 0 0 4px #000; opacity: 0;
@@ -93,12 +104,18 @@
     <div id="hud-debt">빚 100,000,000원</div>
     <div id="hud-tool"></div>
   </div>
-  <div id="carry" class="hud-box"></div>
+  <div id="bag-hud" class="hud-box"></div>
   <div id="help" class="hud-box">
     WASD 이동 · Shift 달리기 · 마우스 시점<br />
-    좌클릭 홀드+문지르기/빙글빙글 = 부품 작업<br />
-    E 줍기·판매·보관 · Q 내려놓기 · Tab 메뉴
+    좌클릭=왼손 · 우클릭=오른손 (홀드+이동=갈기, Shift+클릭=잡기)<br />
+    느슨한 부품 양손 잡고 아래로 당기기=뜯기 · Q 던지기<br />
+    E 주머니 · F 가방 메기/내려놓기 · G 저울 판매/창고 보관 · Tab 장부
   </div>
+  <div id="hand-left" class="hud-box hand-hud">🖐 왼손: 비어 있음</div>
+  <div id="hand-right" class="hud-box hand-hud">🖐 오른손: 비어 있음</div>
+  <div id="cursor-left" class="hand-cursor"></div>
+  <div id="cursor-right" class="hand-cursor"></div>
+  <div id="pocket"><h2>👖 주머니 (E로 닫기)</h2><div id="pocket-body"></div></div>
   <div id="crosshair">+</div>
   <div id="prompt"></div>
   <div id="gauge">
@@ -115,13 +132,14 @@
   <div id="start-overlay">
     <div class="card">
       <h1>🚗 왕고철 폐차장</h1>
-      <p>영감님 차 긁어먹은 빚 <strong>1억</strong>. 핀셋이랑 칫솔 하나로 시작해서
-        녹슨 부품을 하나하나 갈아내고, 떨어진 고철을 주워 저울까지 날라 팔아라.</p>
+      <p>영감님 차 긁어먹은 빚 <strong>1억</strong>. 무한한 자동차가 있는 폐차장에서
+        <strong>손톱깎이 하나</strong>로 부품을 하나하나 갈아 떨어뜨리고, 가방에 담아 팔아라.</p>
       <div class="keys">
         🖱️ 마우스 시점 · <strong>WASD</strong> 이동 · <strong>Shift</strong> 달리기<br />
-        🔩 부품 조준 + <strong>좌클릭 홀드</strong> 후 문지르기/빙글빙글/당기기<br />
-        🧺 <strong>E</strong> 줍기·저울 판매·창고 보관 · <strong>Q</strong> 내려놓기<br />
-        📋 <strong>Tab</strong> 장부 (시세·도구·빚·스킬맵)
+        ✂️ <strong>좌클릭=왼손 · 우클릭=오른손</strong> — 홀드하고 움직이면 간 부분만 갈림<br />
+        💪 지지 느슨해지면 <strong>양손으로 잡고 아래로 당겨</strong> 뜯기 (Shift+클릭=잡기)<br />
+        🎒 가방은 내려놓고 부품을 <strong>입구에 실제로 넣어야</strong> 수납됨 · <strong>F</strong> 메기/내려놓기<br />
+        👖 <strong>E</strong> 주머니 확인 · <strong>G</strong> 저울 판매/창고 보관 · <strong>Q</strong> 던지기 · <strong>Tab</strong> 장부
       </div>
       <div class="start-title">클릭해서 출근하기</div>
       <p class="mobile-note">※ 데스크톱 키보드+마우스 전용 프로토타입입니다. 모바일 터치 조이스틱은 아직 없어요.</p>

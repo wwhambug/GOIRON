@@ -17,7 +17,8 @@ export const MATERIAL_IDS = Object.keys(MATERIALS);
 
 /** Tool evolution. power gates which parts can be detached and how fast. */
 export const TOOLS = [
-  { id: 'tweezers',    name: '핀셋',     power: 1,  cost: 0 },
+  { id: 'nail-clipper', name: '손톱깎이', power: 0.35, cost: 0 },
+  { id: 'tweezers',    name: '핀셋',     power: 1,  cost: 15000 },
   { id: 'wrench',      name: '렌치',     power: 3,  cost: 50000 },
   { id: 'grinder',     name: '그라인더', power: 8,  cost: 400000 },
   { id: 'hydraulic',   name: '유압가위', power: 20, cost: 3000000 },

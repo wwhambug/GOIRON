@@ -44,6 +44,8 @@ export class GameEngine {
     this.state = this.saver.load() ?? createState(seed);
     this.totalEarned = this.state.totalEarned ?? 0;
     this.currentCar = null;
+    this.cars = []; // 폐차장에 동시에 있는 차들 (무한 입고)
+    this.carSeq = 0;
     bus.on('part:detached', (payload) => this.onPartDetached(payload));
   }
 
@@ -91,8 +93,7 @@ export class GameEngine {
     return { storedKg, overflowKg };
   }
 
-  #markDetached(partId) {
-    const car = this.currentCar;
+  #markDetached(partId, car = this.currentCar) {
     if (!car) return;
     const part = car.parts.find((p) => p.partId === partId && !p.detached);
     if (part) {
@@ -106,7 +107,10 @@ export class GameEngine {
     this.state.carsDestroyed = (this.state.carsDestroyed ?? 0) + 1;
     const bonus = Math.max(1, Math.round(Math.log2(car.rewardScale + 1)));
     this.state.skillPoints += bonus;
+    this.cars = this.cars.filter((c) => c !== car);
     bus.emit('car:destroyed', {
+      carId: car.id,
+      slot: car.slot ?? null,
       name: car.name,
       tier: car.tier,
       rareKind: car.rareKind,
@@ -114,7 +118,8 @@ export class GameEngine {
       bonusSkillPoints: bonus,
     });
     advanceTutorial(this.state);
-    this.spawnCar();
+    // 무한 입고: 완파된 자리(slot)에 새 차가 계속 들어온다
+    this.spawnCar(null, new Date(), { slot: car.slot ?? null });
   }
 
   /**
@@ -123,24 +128,31 @@ export class GameEngine {
    * 직접 운반해야 한다. 완파 시 car:destroyed/car:spawned는 동일하게 뜬다.
    * @returns 떨어진 부품 정보 또는 null
    */
-  detachPartPhysical(partId) {
-    const car = this.currentCar;
+  detachPartPhysical(partId, { carId = null, weightKg = null } = {}) {
+    const car = carId != null
+      ? this.cars.find((c) => c.id === carId)
+      : this.currentCar;
     if (!car) return null;
     const part = car.parts.find((p) => p.partId === partId && !p.detached);
     if (!part) return null;
     part.detached = true;
     part.hp = 0;
+    // 절단으로 일부만 떨어진 경우 실제 떨어진 무게만 인정한다
+    const actualWeightKg = weightKg != null
+      ? Math.max(0.1, Math.round(weightKg * 10) / 10)
+      : part.weightKg;
     bus.emit('part:detached-physical', {
+      carId: car.id,
       partId: part.partId,
       name: part.name,
       material: part.material,
-      weightKg: part.weightKg,
+      weightKg: actualWeightKg,
       rarity: part.rarity,
     });
     advanceTutorial(this.state);
     if (isCarDestroyed(car)) this.#onCarDestroyed(car);
     this.save();
-    return { ...part };
+    return { ...part, weightKg: actualWeightKg, carId: car.id };
   }
 
   /** 저울 판매: 운반해 온 부품 하나를 무게×오늘 시세로 판다. */
@@ -282,6 +294,7 @@ export class GameEngine {
     this.state.unlockedSectors = unlockedSectors;
     this.totalEarned = 0;
     this.currentCar = null;
+    this.cars = [];
     bus.emit('prestige', { count, unlockedSectors });
     this.spawnCar();
     this.save();
@@ -292,25 +305,30 @@ export class GameEngine {
    * Spawn the next car. Without an explicit tier, spawns the highest
    * unlocked tier, with a rare-car roll during spike events.
    */
-  spawnCar(tier = null, date = new Date()) {
+  spawnCar(tier = null, date = new Date(), { slot = null } = {}) {
     this.state.carSpawnIndex = (this.state.carSpawnIndex ?? 0) + 1;
+    let car;
+    let rare = false;
     if (tier === null) {
-      const rare = rollRareCar({
+      const rolled = rollRareCar({
         seed: this.state.seed,
         spawnIndex: this.state.carSpawnIndex,
         date,
         rarityBonus: this.stats().rarityBonus,
       });
-      if (rare) {
-        this.currentCar = buildCar(rare, { rareKind: rare.kind });
-        bus.emit('car:spawned', { ...this.currentCar, rare: true });
-        return this.currentCar;
+      if (rolled) {
+        car = buildCar(rolled, { rareKind: rolled.kind });
+        rare = true;
       }
-      tier = unlockedTier(this.state);
     }
-    this.currentCar = buildCar(tierDef(tier));
-    bus.emit('car:spawned', { ...this.currentCar, rare: false });
-    return this.currentCar;
+    if (!car) car = buildCar(tierDef(tier ?? unlockedTier(this.state)));
+    this.carSeq += 1;
+    car.id = this.carSeq;
+    car.slot = slot;
+    this.cars.push(car);
+    this.currentCar = car;
+    bus.emit('car:spawned', { ...car, rare });
+    return car;
   }
 
   carProgress() {

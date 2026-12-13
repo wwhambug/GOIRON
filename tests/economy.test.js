@@ -47,6 +47,8 @@ test('engine: detach -> sell -> buy tool -> repay debt flow', () => {
   engine.state.money = 1_000_000;
   const bought = engine.buyNextTool();
   assert.equal(bought.ok, true);
+  assert.equal(engine.state.toolId, 'tweezers', '손톱깎이 다음은 핀셋');
+  assert.equal(engine.buyNextTool().ok, true);
   assert.equal(engine.state.toolId, 'wrench');
   const repaid = engine.repayDebt(100_000);
   assert.equal(repaid.ok, true);
@@ -62,5 +64,5 @@ test('prestige requires full debt repayment and resets progress', () => {
   assert.equal(result.ok, true);
   assert.equal(engine.state.prestigeCount, 1);
   assert.equal(engine.state.debtRemaining, 100_000_000);
-  assert.equal(engine.state.toolId, 'tweezers');
+  assert.equal(engine.state.toolId, 'nail-clipper', '프레스티지 후 손톱깎이부터');
 });

@@ -45,11 +45,13 @@ export class PlayerController {
       this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch));
     };
     this._onMouseDown = (e) => {
-      if (this.locked && e.button === 0) this.onMouseDown();
+      // 좌클릭=왼손(0), 우클릭=오른손(2)
+      if (this.locked && (e.button === 0 || e.button === 2)) this.onMouseDown(e.button);
     };
     this._onMouseUp = (e) => {
-      if (e.button === 0) this.onMouseUp();
+      if (e.button === 0 || e.button === 2) this.onMouseUp(e.button);
     };
+    this._onContextMenu = (e) => e.preventDefault(); // 우클릭=오른손이라 메뉴 금지
     this._onLockChange = () => {
       this.locked = document.pointerLockElement === this.dom;
       if (!this.locked) this.keys.clear();
@@ -61,6 +63,7 @@ export class PlayerController {
     window.addEventListener('mousemove', this._onMouseMove);
     window.addEventListener('mousedown', this._onMouseDown);
     window.addEventListener('mouseup', this._onMouseUp);
+    window.addEventListener('contextmenu', this._onContextMenu);
     document.addEventListener('pointerlockchange', this._onLockChange);
     this.applyCamera(0);
   }
@@ -123,6 +126,7 @@ export class PlayerController {
     window.removeEventListener('mousemove', this._onMouseMove);
     window.removeEventListener('mousedown', this._onMouseDown);
     window.removeEventListener('mouseup', this._onMouseUp);
+    window.removeEventListener('contextmenu', this._onContextMenu);
     document.removeEventListener('pointerlockchange', this._onLockChange);
   }
 }

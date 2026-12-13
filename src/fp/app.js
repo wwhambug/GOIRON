@@ -1,12 +1,14 @@
 /**
- * 1인칭 노가다 모드 — 직접 걸어가서 사포질/볼트 풀기로 부품을 떼고,
- * 바닥에 툭 떨어진 부품을 주워 저울까지 운반해 파는 수직 슬라이스.
+ * 1인칭 개노가다 — 최종 스펙.
  *
- * 경제·스킬맵·저장은 기존 src/game 엔진 그대로 쓴다.
- *  - 부품 탈거: engine.detachPartPhysical (창고 직행이 아니라 바닥 드랍)
- *  - 저울 판매: engine.sellPart (무게 × 오늘 시세)
- *  - 창고 보관: engine.storePart
- *  - Tab 메뉴: 기존 UI 패널(시세/도구/빚/스킬맵) 재사용
+ * 무한한 자동차가 있는 폐차장에서 손톱깎이 하나로 부품을 하나하나 갈아 판다.
+ *  - 마우스로 간 부분만 실제로 갈린다 (Canvas alphaMap 구멍 + 16×16 셀 그리드)
+ *  - 지지(앵커)가 단절되면 부품/조각이 물리로 떨어진다 (BFS 판정, cut.js)
+ *  - 좌클릭=왼손, 우클릭=오른손. 느슨해진 부품은 양손으로 잡고 당겨 뜯는다
+ *  - 가방은 실물: 내려놓고, 손으로 잡은 부품을 입구에 실제로 넣어야 수납된다
+ *  - E=주머니 확인, F=가방 메기/내려놓기, G=저울 판매/창고 보관 확정, Tab=장부
+ *
+ * 경제·스킬맵·저장은 기존 src/game 엔진 재활용. 차는 슬롯마다 무한 입고.
  */
 
 import * as THREE from 'three';
@@ -18,32 +20,29 @@ import { mountUi } from '../ui/app.js';
 import { formatKg, formatWon } from '../ui/viewmodel.js';
 import { buildYard } from './world.js';
 import { PlayerController } from './player.js';
+import { buildBagMesh, BAG_MOUTH_HEIGHT } from './bag.js';
+import { createDropBody, stepDrop } from './logic.js';
 import {
-  CircularDrag,
-  LOOSEN_AT,
-  WORK_KIND,
-  WORK_LABEL,
-  applyBoltTurn,
-  applyHold,
-  applyPull,
-  applySand,
-  boltsLoosened,
-  canCarry,
-  carryAdd,
-  carryClear,
-  carrySpeedFactor,
-  carryWeight,
-  createCarry,
-  createDropBody,
-  createWorkState,
-  isLoosened,
-  stepDrop,
-  workProgress,
-} from './logic.js';
+  CUT_GRID,
+  analyzeSupport,
+  applyCut,
+  applyRip,
+  bagEmpty,
+  bagInsert,
+  bagVolume,
+  bagWeight,
+  canInsert,
+  createBag,
+  createCutState,
+  createRipState,
+  cutAmountForStroke,
+  cutRadiusCells,
+  handsNeeded,
+  isOverBagMouth,
+  isOverScale,
+} from './cut.js';
 
-const WORK_RANGE = 3.6;
-const PICKUP_RANGE = 3.4;
-const RUST_COLOR = new THREE.Color(0x7a4a2c);
+const REACH = 3.6;
 const MATERIAL_COLOR = {
   iron: 0x8a8f96, copper: 0xb87333, aluminum: 0xc9ced4,
   catalyst: 0xd8c26a, titanium: 0x9fb4c7, platinum: 0xe8e8f2,
@@ -116,22 +115,34 @@ export function startFpGame() {
   const yard = buildYard(scene);
   const particles = new Particles(scene);
 
-  /* 손에 든 도구 뷰모델 (칫솔/렌치 느낌의 단순 모델) */
-  const toolView = new THREE.Group();
-  const toolHandle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.016, 0.02, 0.3, 8),
-    new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.8 }),
-  );
-  toolHandle.rotation.x = Math.PI / 2.4;
-  const toolHead = new THREE.Mesh(
-    new THREE.BoxGeometry(0.07, 0.05, 0.16),
-    new THREE.MeshStandardMaterial({ color: 0xc9a86a, roughness: 1 }),
-  );
-  toolHead.position.set(0, 0.045, -0.17);
-  toolView.add(toolHandle, toolHead);
-  toolView.position.set(0.34, -0.32, -0.62);
-  toolView.rotation.set(0.25, -0.18, 0.1);
-  camera.add(toolView);
+  /* 양손 뷰모델 (손 + 손톱깎이) */
+  function buildHandView(side) {
+    const group = new THREE.Group();
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd9a37e, roughness: 0.8 });
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.16), skin);
+    group.add(palm);
+    for (let i = 0; i < 4; i += 1) {
+      const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.011, 0.085, 6), skin);
+      finger.rotation.x = Math.PI / 2.3;
+      finger.position.set(-0.03 + i * 0.02, 0.012, -0.11);
+      group.add(finger);
+    }
+    const clipper = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0xb9c0c8, metalness: 0.9, roughness: 0.3 });
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.075), steel);
+    blade.position.z = -0.035;
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.09), steel);
+    lever.position.set(0, 0.018, 0.01);
+    lever.rotation.x = -0.28;
+    clipper.add(blade, lever);
+    clipper.position.set(0, 0.035, -0.13);
+    group.add(clipper);
+    group.position.set(side * 0.3, -0.3, -0.58);
+    group.rotation.set(0.3, side * -0.22, side * 0.12);
+    camera.add(group);
+    return { group, clipper, basePos: group.position.clone() };
+  }
+  const handViews = { left: buildHandView(-1), right: buildHandView(1) };
 
   const player = new PlayerController(camera, renderer.domElement, {
     colliders: yard.colliders,
@@ -139,27 +150,41 @@ export function startFpGame() {
   });
 
   /* ---------- 상태 ---------- */
-  const carry = createCarry();
-  const drops = []; // {id, group, body, data}
-  const workStates = new Map(); // partId -> work state
-  let carModel = null;
-  let pendingCarTimer = null;
-  let aimedPart = null; // {instance, data, point, distance}
-  let aimedDrop = null;
-  let workingPartId = null;
+  const carVisuals = new Map(); // carId -> {car, model, slot, cutStates, alpha}
+  const slotVisual = new Map(); // slot -> carId
+  const drops = []; // {id, group, body, data, baseWeightKg, cutState, alpha, heldBy:Set}
+  const pocket = []; // 작은 부품
+  const bag = createBag();
+  const bagMesh = buildBagMesh();
+  let bagState = 'ground'; // ground | held | worn
+  bagMesh.group.position.set(3.4, 0, 3.2);
+  bagMesh.group.rotation.y = -0.6;
+  scene.add(bagMesh.group);
+  bagMesh.refreshContents(bag);
+
+  const hands = {
+    left: { name: 'left', label: '왼손', button: 0, mode: 'idle', target: null, offset: { x: 0, y: 0 }, lastUv: null },
+    right: { name: 'right', label: '오른손', button: 2, mode: 'idle', target: null, offset: { x: 0, y: 0 }, lastUv: null },
+  };
+  let aimed = null; // {type:'part'|'drop'|'bag'|'npc', ...}
+  let rip = null; // {carId, partId, state}
   let started = false;
   let menuOpen = false;
+  let pocketOpen = false;
   let dropSeq = 0;
-  const circular = new CircularDrag();
   const raycaster = new THREE.Raycaster();
-  raycaster.far = 8;
+  raycaster.far = 9;
 
   /* ---------- HUD ---------- */
   const el = {
     money: $('#hud-money'), debt: $('#hud-debt'), tool: $('#hud-tool'),
     prompt: $('#prompt'), gauge: $('#gauge'), gaugeLabel: $('#gauge-label'),
-    gaugeFill: $('#gauge-fill'), carry: $('#carry'), toast: $('#toast'),
+    gaugeFill: $('#gauge-fill'), toast: $('#toast'),
     start: $('#start-overlay'), menu: $('#menu'), crosshair: $('#crosshair'),
+    handLeft: $('#hand-left'), handRight: $('#hand-right'),
+    cursorLeft: $('#cursor-left'), cursorRight: $('#cursor-right'),
+    pocketPanel: $('#pocket'), pocketBody: $('#pocket-body'),
+    bagHud: $('#bag-hud'),
   };
   let toastTimer = null;
   function toast(message, ms = 3400) {
@@ -169,75 +194,173 @@ export function startFpGame() {
     toastTimer = setTimeout(() => el.toast.classList.remove('show'), ms);
   }
 
+  function handText(hand) {
+    switch (hand.mode) {
+      case 'cut': return `✂️ ${hand.target.data.name} 가는 중`;
+      case 'grip': return `✊ ${hand.target.data.name} 잡음`;
+      case 'grip-drop': return `✊ ${hand.target.data.name} 잡음 (다른 손 필요)`;
+      case 'hold': return `🤲 ${hand.target.data.name} (${formatKg(hand.target.data.weightKg)})`;
+      case 'bag': return `🎒 가방 (${formatKg(bagWeight(bag))})`;
+      case 'grip-bag': return '✊ 가방 잡음 (다른 손 필요)';
+      default: return '비어 있음';
+    }
+  }
+
   function refreshHud() {
     const s = engine.state;
     el.money.textContent = `💰 ${formatWon(s.money)}`;
-    el.debt.textContent = `빚 ${formatWon(s.debtRemaining)}`;
-    el.tool.textContent = `🔧 ${engine.tool.name} (힘 ${engine.stats().power.toFixed(1)}) · 창고 ${formatKg(Object.values(s.inventory).reduce((a, b) => a + b, 0))}/${formatKg(s.warehouseCapacityKg)}`;
-    const w = carryWeight(carry);
-    el.carry.innerHTML = carry.items.length === 0
-      ? '<span class="muted">수레 비어 있음</span>'
-      : carry.items.map((i) => `<div>🧺 ${i.name} · ${formatKg(i.weightKg)}</div>`).join('')
-        + `<div class="carry-total">${formatKg(w)} / ${formatKg(carry.capacityKg)}</div>`;
-    player.speedFactor = carrySpeedFactor(carry);
+    el.debt.textContent = `빚 ${formatWon(s.debtRemaining)} · 완파 ${s.carsDestroyed ?? 0}대`;
+    el.tool.textContent = `✂️ ${engine.tool.name} (힘 ${engine.stats().power.toFixed(2)}) · 창고 ${formatKg(Object.values(s.inventory).reduce((a, b) => a + b, 0))}/${formatKg(s.warehouseCapacityKg)}`;
+    el.handLeft.textContent = `🖐 왼손: ${handText(hands.left)}`;
+    el.handRight.textContent = `🖐 오른손: ${handText(hands.right)}`;
+    const bagWhere = bagState === 'worn' ? '메고 있음' : bagState === 'held' ? '손에 듦' : '바닥';
+    el.bagHud.innerHTML = `🎒 가방 (${bagWhere}) ${formatKg(bagWeight(bag))} · 부피 ${Math.round(bagVolume(bag))}/${bag.capacityVolume}`
+      + (bag.items.length
+        ? bag.items.map((i) => `<div>· ${i.name} ${formatKg(i.weightKg)}</div>`).join('')
+        : '<div class="muted">비어 있음 — 내려놓고 부품을 입구에 넣어라</div>');
+    // 짐 무게 속도 페널티
+    let load = bagState === 'worn' ? bagWeight(bag) : 0;
+    for (const hand of Object.values(hands)) {
+      if (hand.mode === 'hold') load += hand.target.data.weightKg / hand.target.heldBy.size;
+      if (hand.mode === 'bag') load += bagWeight(bag);
+    }
+    player.speedFactor = Math.max(0.38, 1 - (load / 95) * 0.6);
   }
 
-  /* ---------- 차 스폰/교체 ---------- */
-  function buildCarVisual() {
-    const car = engine.currentCar;
-    if (!car) return;
-    if (carModel) {
-      scene.remove(carModel.root);
-      carModel.dispose();
+  /* ---------- alphaMap 절단 시각 ---------- */
+  function makeAlpha(instance) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    for (const m of instance.materials) {
+      if (!m || !m.isMeshStandardMaterial) continue;
+      m.alphaMap = tex;
+      m.alphaTest = 0.45;
+      m.side = THREE.DoubleSide;
+      m.needsUpdate = true;
     }
-    workStates.clear();
-    aimedPart = null;
-    workingPartId = null;
-    player.lookFrozen = false;
-    carModel = new CarModel({
+    return { canvas, ctx, tex };
+  }
+
+  function stampAlpha(alpha, fromUv, toUv, radiusCells) {
+    const { ctx, tex } = alpha;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.strokeStyle = 'rgba(0,0,0,1)';
+    ctx.lineWidth = Math.max(3, (radiusCells * 2 / CUT_GRID) * 256);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fromUv.x * 256, (1 - fromUv.y) * 256);
+    ctx.lineTo(toUv.x * 256, (1 - toUv.y) * 256);
+    ctx.stroke();
+    ctx.restore();
+    tex.needsUpdate = true;
+  }
+
+  function stampAlphaCells(alpha, cellIndices) {
+    const { ctx, tex } = alpha;
+    const cellPx = 256 / CUT_GRID;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0,0,0,1)';
+    for (const idx of cellIndices) {
+      const x = idx % CUT_GRID;
+      const y = Math.floor(idx / CUT_GRID);
+      ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+    }
+    ctx.restore();
+    tex.needsUpdate = true;
+  }
+
+  /* ---------- 차 스폰 (슬롯마다 무한 입고) ---------- */
+  function buildCarVisual(car) {
+    const slot = car.slot ?? 0;
+    const oldId = slotVisual.get(slot);
+    if (oldId != null && carVisuals.has(oldId)) {
+      const old = carVisuals.get(oldId);
+      scene.remove(old.model.root);
+      old.model.dispose();
+      carVisuals.delete(oldId);
+    }
+    const model = new CarModel({
       tier: car.tier ?? 0,
       rareKind: car.rareKind,
       partIds: car.parts.map((p) => p.partId),
     });
-    carModel.root.position.copy(yard.carStand);
-    scene.add(carModel.root);
-    // 녹슨 상태로 시작: 작업 진행도에 따라 원래 색으로 돌아온다
-    for (const instance of carModel.getParts()) applyRust(instance, 0);
+    const slotDef = yard.carSlots[slot] ?? yard.carSlots[0];
+    model.root.position.copy(slotDef.pos);
+    model.root.rotation.y = slotDef.rotY;
+    scene.add(model.root);
+    const cutStates = new Map();
+    const alpha = new Map();
+    for (const instance of model.getParts()) {
+      const data = car.parts.find((p) => p.partId === instance.id);
+      const state = createCutState(data);
+      state.supportRatio = 1;
+      state.loose = false;
+      cutStates.set(instance.id, state);
+      alpha.set(instance.id, makeAlpha(instance));
+    }
+    carVisuals.set(car.id, { car, model, slot, cutStates, alpha });
+    slotVisual.set(slot, car.id);
     refreshHud();
   }
 
-  function applyRust(instance, progress) {
-    const kind = workStates.get(instance.id)?.kind ?? WORK_KIND[instance.id];
-    const rustiness = kind === 'sand' ? (1 - progress) * 0.78 : (1 - progress) * 0.4;
-    instance.materials.forEach((m, i) => {
-      if (!m || !instance.baseColors[i] || !m.color) return;
-      m.color.copy(instance.baseColors[i]).lerp(RUST_COLOR, rustiness);
-    });
-  }
-
   bus.on('car:spawned', (e) => {
-    if (!carModel) {
-      buildCarVisual();
-      return;
+    const car = engine.cars.find((c) => c.id === e.id) ?? e;
+    const slot = car.slot ?? 0;
+    if (slotVisual.has(slot) && started) {
+      // 완파 직후: 떨어진 부품 주울 시간을 주고 새 차 입고
+      setTimeout(() => {
+        buildCarVisual(car);
+        toast(e.rare ? `✨ 희귀차 입고: ${e.name}!` : `🚗 새 차 입고: ${e.name} (무한 공급)`);
+      }, 2400);
+    } else {
+      buildCarVisual(car);
     }
-    // 완파 직후엔 떨어진 부품을 주울 시간을 주고 다음 차를 들인다
-    clearTimeout(pendingCarTimer);
-    pendingCarTimer = setTimeout(() => {
-      buildCarVisual();
-      toast(e.rare ? `✨ 희귀차 입고: ${e.name}!` : `🚗 다음 차 입고: ${e.name}`);
-    }, 2400);
   });
   bus.on('car:destroyed', (e) => {
-    toast(`🎉 ${e.name} 완파! (총 ${e.carsDestroyed}대, 스킬포인트 +${e.bonusSkillPoints}) 떨어진 부품부터 챙겨라`, 4200);
+    toast(`🎉 ${e.name} 완파! (총 ${e.carsDestroyed}대, 스킬포인트 +${e.bonusSkillPoints}) 새 차가 들어온다`, 4200);
+  });
+  bus.on('prestige', () => {
+    queueMicrotask(() => {
+      for (const vis of carVisuals.values()) {
+        scene.remove(vis.model.root);
+        vis.model.dispose();
+      }
+      carVisuals.clear();
+      slotVisual.clear();
+      cancelHandActions();
+      for (let slot = 1; slot < yard.carSlots.length; slot += 1) {
+        engine.spawnCar(null, new Date(), { slot });
+      }
+      refreshHud();
+    });
   });
   bus.on('tool:changed', refreshHud);
   bus.on('money:changed', refreshHud);
   bus.on('scrap:changed', refreshHud);
 
-  /* ---------- Tab 메뉴 (기존 UI 패널) ---------- */
+  /* ---------- Tab 장부 / 오프라인 ---------- */
   const ui = mountUi($('#menu-ui'), engine, { onToolChanged: () => refreshHud() });
+  function cancelHandActions() {
+    for (const hand of Object.values(hands)) {
+      if (hand.mode === 'cut' || hand.mode === 'grip' || hand.mode === 'grip-drop' || hand.mode === 'grip-bag') {
+        hand.mode = 'idle';
+        hand.target = null;
+        hand.lastUv = null;
+      }
+    }
+    rip = null;
+    updateLookFreeze();
+  }
+
   function setMenu(open) {
     menuOpen = open;
+    if (open) cancelHandActions();
     el.menu.classList.toggle('open', open);
     if (open) {
       ui.render();
@@ -246,240 +369,641 @@ export function startFpGame() {
       player.lock();
     }
   }
-
-  /* ---------- 오프라인/자동화 ---------- */
   const offline = engine.applyOffline();
-  engine.spawnCar();
-  if (offline.earned > 0 || offline.producedKg > 0) {
-    toast(`🤖 자리 비운 동안 자동화 수익 +${formatWon(offline.earned)}`);
+  for (let slot = 0; slot < yard.carSlots.length; slot += 1) {
+    engine.spawnCar(null, new Date(), { slot });
   }
+  if (offline.earned > 0) toast(`🤖 자리 비운 동안 자동화 수익 +${formatWon(offline.earned)}`);
   setInterval(() => {
-    const result = engine.tick(1);
-    if (result.producedKg > 0) refreshHud();
+    if (engine.tick(1).producedKg > 0) refreshHud();
   }, 1000);
 
   /* ---------- 조준 ---------- */
-  function updateAim() {
-    aimedPart = null;
-    aimedDrop = null;
-    if (!carModel && drops.length === 0) return;
-    raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+  function raycastAim(offsetX = 0, offsetY = 0) {
+    const ndc = new THREE.Vector2(
+      (offsetX / window.innerWidth) * 2,
+      -(offsetY / window.innerHeight) * 2,
+    );
+    raycaster.setFromCamera(ndc, camera);
     const targets = [];
-    if (carModel) {
-      for (const instance of carModel.getAliveParts()) targets.push(instance.group);
+    for (const vis of carVisuals.values()) {
+      for (const instance of vis.model.getAliveParts()) targets.push(instance.group);
     }
-    for (const drop of drops) targets.push(drop.group);
+    for (const drop of drops) if (drop.heldBy.size === 0) targets.push(drop.group);
+    if (bagState === 'ground') targets.push(bagMesh.group);
+    targets.push(yard.npcGroup);
     const hits = raycaster.intersectObjects(targets, true);
     for (const hit of hits) {
-      if (hit.distance > WORK_RANGE + 1.5) break;
-      const instance = carModel?.findPartByObject(hit.object);
-      if (instance && !instance.detached && hit.distance <= WORK_RANGE) {
-        const data = engine.currentCar?.parts.find((p) => p.partId === instance.id);
-        if (data && !data.detached) {
-          aimedPart = { instance, data, point: hit.point, distance: hit.distance };
-          return;
+      if (hit.distance > REACH) break;
+      // 부품?
+      for (const vis of carVisuals.values()) {
+        const instance = vis.model.findPartByObject(hit.object);
+        if (instance && !instance.detached) {
+          const data = vis.car.parts.find((p) => p.partId === instance.id);
+          if (data && !data.detached) {
+            return {
+              type: 'part', carId: vis.car.id, vis, instance, data,
+              point: hit.point, uv: hit.uv ?? null, distance: hit.distance,
+            };
+          }
         }
       }
       let node = hit.object;
-      while (node && node.userData.dropId === undefined) node = node.parent;
-      if (node && hit.distance <= PICKUP_RANGE) {
-        aimedDrop = drops.find((d) => d.id === node.userData.dropId) ?? null;
-        if (aimedDrop) return;
+      while (node && node.userData.dropId === undefined && node !== bagMesh.group && node !== yard.npcGroup) {
+        node = node.parent;
       }
+      if (node?.userData.dropId !== undefined) {
+        const drop = drops.find((d) => d.id === node.userData.dropId);
+        if (drop) return { type: 'drop', drop, data: drop.data, point: hit.point, uv: hit.uv ?? null, distance: hit.distance };
+      }
+      if (node === bagMesh.group) return { type: 'bag', point: hit.point, distance: hit.distance };
+      if (node === yard.npcGroup) return { type: 'npc', point: hit.point, distance: hit.distance };
     }
+    return null;
   }
 
-  function nearestStation() {
-    const p = player.position3;
-    let best = null;
-    for (const [id, station] of Object.entries(yard.stations)) {
-      const dist = Math.hypot(p.x - station.pos.x, p.z - station.pos.z);
-      if (dist <= station.radius && (!best || dist < best.dist)) best = { id, station, dist };
-    }
-    return best;
+  function stationDistance(id) {
+    const station = yard.stations[id];
+    return Math.hypot(player.pos.x - station.pos.x, player.pos.z - station.pos.z);
   }
 
-  /* ---------- 작업 ---------- */
-  function workStateFor(data) {
-    let state = workStates.get(data.partId);
-    if (!state) {
-      state = createWorkState(data);
-      workStates.set(data.partId, state);
-    }
-    return state;
-  }
-
-  function afterWork(instance, data, result) {
-    applyRust(instance, result.progress);
-    if (aimedPart?.instance === instance) particles.burst(aimedPart.point, 2);
-    if (result.done) detachToGround(instance, data);
-    else if (result.blocked) {
-      toast(`도구가 약하다 — ${data.name}에는 힘 ${data.requiredPower} 필요 (Tab에서 도구 구매)`, 2200);
-    }
-  }
-
-  function detachToGround(instance, data) {
-    const detached = engine.detachPartPhysical(data.partId);
-    if (!detached) return;
-    carModel.detachPart(data.partId);
-    carModel.detachTo(scene, data.partId);
-    const group = instance.group;
+  /* ---------- 떨어진 부품/조각 ---------- */
+  function registerDrop(group, data, { cutState = null, alpha = null, velocity = null } = {}) {
     const worldPos = new THREE.Vector3();
     group.getWorldPosition(worldPos);
     const size = new THREE.Box3().setFromObject(group).getSize(new THREE.Vector3());
-    const radius = THREE.MathUtils.clamp(size.length() / 2.6, 0.16, 0.55);
-    // 차 중심에서 바깥쪽으로 살짝 튀며 툭 떨어진다
-    const outward = new THREE.Vector3(worldPos.x, 0, worldPos.z);
-    if (outward.lengthSq() < 0.01) outward.set(0, 0, 1);
-    outward.normalize();
+    const radius = THREE.MathUtils.clamp(size.length() / 2.6, 0.14, 0.55);
     dropSeq += 1;
     group.userData.dropId = dropSeq;
     const body = createDropBody({
       position: { x: worldPos.x, y: worldPos.y, z: worldPos.z },
-      velocity: { x: outward.x * 0.8, y: 0.4, z: outward.z * 0.8 },
+      velocity: velocity ?? { x: 0, y: 0.2, z: 0 },
       radius,
     });
     body.rot = { x: group.rotation.x, y: group.rotation.y, z: group.rotation.z };
-    drops.push({
-      id: dropSeq,
-      group,
-      body,
-      data: {
-        partId: detached.partId, name: detached.name, material: detached.material,
-        weightKg: detached.weightKg, rarity: detached.rarity,
-      },
-    });
-    workStates.delete(data.partId);
-    workingPartId = null;
-    player.lookFrozen = false;
-    toast(`툭! ${detached.name} 떨어졌다 (${formatKg(detached.weightKg)}) — E로 줍기`, 2600);
-    refreshHud();
+    const drop = {
+      id: dropSeq, group, body, data,
+      baseWeightKg: data.weightKg, cutState, alpha, heldBy: new Set(),
+    };
+    drops.push(drop);
+    return drop;
   }
 
-  player.onMouseDown = () => {
-    if (!aimedPart || menuOpen) return;
-    workingPartId = aimedPart.data.partId;
-    player.lookFrozen = true;
-    circular.reset();
-  };
-  player.onMouseUp = () => {
-    workingPartId = null;
-    player.lookFrozen = false;
-  };
-  player.onMouseMove = (dx, dy) => {
-    if (!workingPartId || !aimedPart || aimedPart.data.partId !== workingPartId) return;
-    const { instance, data } = aimedPart;
-    const state = workStateFor(data);
-    const power = engine.stats().power;
-    let result = null;
-    if (state.kind === 'sand') result = applySand(state, Math.hypot(dx, dy), power);
-    else if (state.kind === 'bolt') result = applyBoltTurn(state, circular.addMovement(dx, dy), power);
-    else if (state.kind === 'pull') result = applyPull(state, dy, 0, power);
-    if (result) afterWork(instance, data, result);
-  };
-
-  /* ---------- 상호작용 (E / Q / Tab) ---------- */
-  function pickup(drop) {
-    if (!canCarry(carry, drop.data.weightKg)) {
-      toast(`수레가 꽉 찼다 (${formatKg(carryWeight(carry))}/${formatKg(carry.capacityKg)}) — 저울이나 창고부터 다녀와`, 2800);
-      return;
-    }
-    carryAdd(carry, { ...drop.data });
-    scene.remove(drop.group);
-    drops.splice(drops.indexOf(drop), 1);
-    toast(`🧺 ${drop.data.name} 실었다 (${formatKg(carryWeight(carry))}/${formatKg(carry.capacityKg)})`, 1800);
-    refreshHud();
-  }
-
-  function sellCarried() {
-    if (carry.items.length === 0) {
-      toast('팔 게 없다. 부품부터 뜯어 와라.', 2200);
-      return;
-    }
-    const items = carryClear(carry);
-    let earned = 0;
-    let kg = 0;
-    for (const item of items) {
-      earned += engine.sellPart(item).earned;
-      kg += item.weightKg;
-    }
-    toast(`⚖️ ${formatKg(kg)} 판매 완료: +${formatWon(earned)}`, 3600);
-    refreshHud();
-    ui.render();
-  }
-
-  function storeCarried() {
-    if (carry.items.length === 0) {
-      toast('보관할 게 없다.', 2000);
-      return;
-    }
-    let stored = 0;
-    const remain = [];
-    for (const item of carry.items) {
-      const { storedKg, overflowKg } = engine.storePart(item);
-      stored += storedKg;
-      if (overflowKg > 0.001) remain.push({ ...item, weightKg: Math.round(overflowKg * 10) / 10 });
-    }
-    carry.items = remain;
-    toast(remain.length
-      ? `창고에 ${formatKg(stored)} 보관 — 창고가 꽉 차서 나머지는 수레에 남았다`
-      : `창고에 ${formatKg(stored)} 보관 완료`, 3200);
-    refreshHud();
-    ui.render();
-  }
-
-  function dropCarried() {
-    const item = carry.items.pop();
-    if (!item) return;
+  function spawnChunk(fromPos, data, fraction) {
+    const weightKg = Math.max(0.1, Math.round(data.weightKg * fraction * 10) / 10);
+    const size = Math.min(0.55, 0.18 + Math.cbrt(weightKg) * 0.13);
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.3, 0.42),
+      new THREE.BoxGeometry(size, size * 0.45, size * 0.8),
       new THREE.MeshStandardMaterial({
-        color: MATERIAL_COLOR[item.material] ?? 0x8a8f96, roughness: 0.6, metalness: 0.5,
+        color: MATERIAL_COLOR[data.material] ?? 0x8a8f96, roughness: 0.55, metalness: 0.65,
       }),
     );
     mesh.castShadow = true;
+    mesh.position.copy(fromPos);
+    mesh.rotation.set(Math.random(), Math.random() * 3, Math.random());
+    scene.add(mesh);
+    const chunkData = {
+      partId: `${data.partId}-chunk`, name: `${data.name} 조각`,
+      material: data.material, weightKg, rarity: data.rarity,
+    };
+    const drop = registerDrop(mesh, chunkData, {
+      cutState: createCutState({ partId: data.partId, requiredPower: data.requiredPower ?? 1 }),
+      velocity: { x: (Math.random() - 0.5) * 0.7, y: 0.3, z: (Math.random() - 0.5) * 0.7 },
+    });
+    toast(`툭! ${chunkData.name} 떨어졌다 (${formatKg(weightKg)})`, 2000);
+    return drop;
+  }
+
+  function removeDrop(drop) {
+    scene.remove(drop.group);
+    drops.splice(drops.indexOf(drop), 1);
+  }
+
+  /* 부품이 차에서 분리된다. intoHands면 양손으로 받아 든다. */
+  function detachPart(vis, instance, data, fraction, { intoHands = false } = {}) {
+    const detached = engine.detachPartPhysical(data.partId, {
+      carId: vis.car.id,
+      weightKg: data.weightKg * fraction,
+    });
+    if (!detached) return null;
+    vis.model.detachPart(data.partId);
+    vis.model.detachTo(scene, data.partId);
+    const cutState = vis.cutStates.get(data.partId);
+    const alpha = vis.alpha.get(data.partId);
+    const worldPos = new THREE.Vector3();
+    instance.group.getWorldPosition(worldPos);
+    const outward = new THREE.Vector3(worldPos.x - vis.model.root.position.x, 0, worldPos.z - vis.model.root.position.z);
+    if (outward.lengthSq() < 0.01) outward.set(0, 0, 1);
+    outward.normalize();
+    const drop = registerDrop(instance.group, {
+      partId: detached.partId, name: detached.name, material: detached.material,
+      weightKg: detached.weightKg, rarity: detached.rarity,
+      requiredPower: data.requiredPower,
+    }, {
+      cutState, alpha,
+      velocity: { x: outward.x * 0.7, y: 0.3, z: outward.z * 0.7 },
+    });
+    // 이 부품을 잡고/갈던 손 정리
+    const gripping = Object.values(hands).filter(
+      (h) => (h.mode === 'grip' || h.mode === 'cut') && h.target?.data?.partId === data.partId && h.target?.carId === vis.car.id,
+    );
+    for (const hand of gripping) {
+      hand.mode = 'idle';
+      hand.target = null;
+      hand.lastUv = null;
+    }
+    rip = null;
+    const gripHands = gripping.filter((h) => h.mode === 'grip');
+    if (detached.weightKg <= 45 && gripping.length >= 2 && (intoHands || gripHands.length >= 1)) {
+      for (const hand of gripping.slice(0, 2)) {
+        hand.mode = 'hold';
+        hand.target = drop;
+        drop.heldBy.add(hand.name);
+      }
+      drop.body.resting = true;
+      toast(`💪 ${detached.name} 뜯어냈다! 양손에 들었다 (${formatKg(detached.weightKg)})`, 3000);
+    } else if (gripHands.length >= 1 && detached.weightKg <= 14) {
+      const hand = gripHands[0];
+      hand.mode = 'hold';
+      hand.target = drop;
+      drop.heldBy.add(hand.name);
+      drop.body.resting = true;
+      toast(`✊ ${detached.name} 떨어지는 걸 잡았다 (${formatKg(detached.weightKg)})`, 2600);
+    } else {
+      toast(`툭! ${detached.name} 떨어졌다 (${formatKg(detached.weightKg)}) — 손으로 잡아 들어라`, 3000);
+    }
+    updateLookFreeze();
+    refreshHud();
+    return drop;
+  }
+
+  function updateLookFreeze() {
+    player.lookFrozen = Object.values(hands).some((h) => h.mode === 'cut' || h.mode === 'grip');
+  }
+
+  /* ---------- 절단 처리 ---------- */
+  function handleCutResult(target, result) {
+    const { data } = target;
+    if (target.type === 'part') {
+      const state = target.vis.cutStates.get(data.partId);
+      state.supportRatio = result.supportRatio;
+      state.loose = result.loose;
+      const worldPos = new THREE.Vector3();
+      target.instance.group.getWorldPosition(worldPos);
+      for (const chunk of result.chunks) {
+        stampAlphaCells(target.vis.alpha.get(data.partId), chunk.cellIndices);
+        spawnChunk(worldPos, data, chunk.fraction);
+      }
+      if (result.shouldFall || result.consumed) {
+        detachPart(target.vis, target.instance, data, Math.max(0.08, result.mainFraction));
+      } else if (result.loose) {
+        // 느슨해짐은 프롬프트/게이지로 표시
+      }
+    } else if (target.type === 'drop') {
+      const drop = target.drop;
+      const worldPos = drop.group.position.clone();
+      for (const chunk of result.chunks) {
+        if (drop.alpha) stampAlphaCells(drop.alpha, chunk.cellIndices);
+        spawnChunk(worldPos, { ...data, weightKg: drop.baseWeightKg }, chunk.fraction);
+      }
+      drop.data.weightKg = Math.max(0.1, Math.round(drop.baseWeightKg * result.mainFraction * 10) / 10);
+      if (result.consumed) {
+        toast(`${data.name} 거의 다 갈아냈다 — 남은 ${formatKg(drop.data.weightKg)}는 주머니행`, 2600);
+        pocket.push({ ...drop.data });
+        removeDrop(drop);
+        for (const hand of Object.values(hands)) {
+          if (hand.target === drop) { hand.mode = 'idle'; hand.target = null; }
+        }
+      }
+    }
+    refreshHud();
+  }
+
+  function cutStroke(hand, dx, dy) {
+    const target = hand.target;
+    if (!target) return;
+    const hit = raycastAim(hand.offset.x, hand.offset.y);
+    const sameTarget = hit && (
+      (target.type === 'part' && hit.type === 'part' && hit.carId === target.carId && hit.data.partId === target.data.partId)
+      || (target.type === 'drop' && hit.type === 'drop' && hit.drop === target.drop)
+    );
+    if (!sameTarget || !hit.uv) {
+      hand.lastUv = null;
+      return;
+    }
+    const uv = { x: hit.uv.x, y: hit.uv.y };
+    if (!hand.lastUv) {
+      hand.lastUv = uv;
+      return;
+    }
+    const strokePx = Math.hypot(dx, dy);
+    if (strokePx < 1) return;
+    const power = engine.stats().power;
+    const radius = cutRadiusCells(power);
+    const alpha = target.type === 'part'
+      ? target.vis.alpha.get(target.data.partId)
+      : target.drop.alpha;
+    if (alpha) stampAlpha(alpha, hand.lastUv, uv, radius);
+    const state = target.type === 'part'
+      ? target.vis.cutStates.get(target.data.partId)
+      : target.drop.cutState;
+    // 궤적을 따라 셀 단위로 깎는다 (간 부분만)
+    const uvDist = Math.hypot(uv.x - hand.lastUv.x, uv.y - hand.lastUv.y);
+    const steps = Math.max(1, Math.min(24, Math.ceil(uvDist * CUT_GRID * 2)));
+    const amountPerStep = cutAmountForStroke(strokePx, power, target.data.requiredPower ?? 1) / steps;
+    let result = null;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      result = applyCut(
+        state,
+        hand.lastUv.x + (uv.x - hand.lastUv.x) * t,
+        hand.lastUv.y + (uv.y - hand.lastUv.y) * t,
+        radius,
+        amountPerStep,
+      );
+      if (result.shouldFall || result.consumed) break;
+    }
+    hand.lastUv = uv;
+    particles.burst(hit.point, 2);
+    if (result) handleCutResult(target, result);
+  }
+
+  /* ---------- 손 동작 ---------- */
+  function bagMouthWorld() {
+    return bagMesh.group.localToWorld(bagMesh.mouthLocal.clone());
+  }
+
+  function startHandAction(hand, shiftKey) {
+    if (menuOpen || pocketOpen || hand.mode !== 'idle' || !aimed) return;
+    const other = hand.name === 'left' ? hands.right : hands.left;
+
+    if (aimed.type === 'npc') {
+      const msg = engine.npc();
+      toast(`👴 ${msg.speaker}: ${msg.text}`, 5200);
+      return;
+    }
+
+    if (aimed.type === 'bag') {
+      const weight = bagWeight(bag);
+      if (other.mode === 'grip-bag') {
+        other.mode = 'bag';
+        hand.mode = 'bag';
+        bagState = 'held';
+        bagMesh.group.visible = true;
+        toast(`🎒 양손으로 가방을 들었다 (${formatKg(weight)})`, 2000);
+      } else if (weight <= 30) {
+        hand.mode = 'bag';
+        bagState = 'held';
+        toast(`🎒 가방을 들었다 (${formatKg(weight)}) — F로 메기, 놓으면 내려놓기`, 2400);
+      } else {
+        hand.mode = 'grip-bag';
+        toast(`가방이 무겁다 (${formatKg(weight)}) — 다른 손도 잡아라`, 2400);
+      }
+      refreshHud();
+      return;
+    }
+
+    if (aimed.type === 'part') {
+      const state = aimed.vis.cutStates.get(aimed.data.partId);
+      const grip = shiftKey || state.loose;
+      hand.target = aimed;
+      hand.offset = { x: 0, y: 0 };
+      hand.lastUv = aimed.uv ? { x: aimed.uv.x, y: aimed.uv.y } : null;
+      if (grip) {
+        hand.mode = 'grip';
+        maybeStartRip();
+        if (!rip) {
+          toast(state.loose
+            ? `${aimed.data.name} 느슨하다 — 다른 손도 잡고 아래로 당겨 뜯어라`
+            : `${aimed.data.name} 잡았다 — 다른 손으로 갈거나, 양손으로 뜯어봐라`, 2400);
+        }
+      } else {
+        hand.mode = 'cut';
+      }
+      updateLookFreeze();
+      refreshHud();
+      return;
+    }
+
+    if (aimed.type === 'drop') {
+      const drop = aimed.drop;
+      const need = handsNeeded(drop.data.weightKg);
+      if (shiftKey && drop.cutState) {
+        hand.mode = 'cut';
+        hand.target = aimed;
+        hand.offset = { x: 0, y: 0 };
+        hand.lastUv = aimed.uv ? { x: aimed.uv.x, y: aimed.uv.y } : null;
+        updateLookFreeze();
+        refreshHud();
+        return;
+      }
+      if (need === 'pocket') {
+        pocket.push({ ...drop.data });
+        removeDrop(drop);
+        toast(`👖 ${drop.data.name} 주머니에 넣었다 (E로 확인)`, 2000);
+        refreshHud();
+        return;
+      }
+      if (need === 'too-heavy') {
+        if (drop.cutState) {
+          hand.mode = 'cut';
+          hand.target = aimed;
+          hand.offset = { x: 0, y: 0 };
+          hand.lastUv = aimed.uv ? { x: aimed.uv.x, y: aimed.uv.y } : null;
+          updateLookFreeze();
+          toast(`${drop.data.name} ${formatKg(drop.data.weightKg)} — 너무 무거워 못 든다. 잘라서 나눠 담아라`, 3000);
+        } else {
+          toast(`${drop.data.name} 너무 무겁다`, 2000);
+        }
+        refreshHud();
+        return;
+      }
+      if (need === 'two' && other.mode !== 'grip-drop') {
+        hand.mode = 'grip-drop';
+        hand.target = drop;
+        toast(`${drop.data.name} ${formatKg(drop.data.weightKg)} — 한 손으론 안 된다. 다른 손도 잡아라`, 2600);
+        refreshHud();
+        return;
+      }
+      // 들기 (한 손, 또는 양손 완성)
+      hand.mode = 'hold';
+      hand.target = drop;
+      drop.heldBy.add(hand.name);
+      if (other.mode === 'grip-drop' && other.target === drop) {
+        other.mode = 'hold';
+        drop.heldBy.add(other.name);
+      }
+      drop.body.resting = true;
+      toast(`🤲 ${drop.data.name} 들었다 (${formatKg(drop.data.weightKg)}) — 가방 입구에 넣어라`, 2200);
+      refreshHud();
+    }
+  }
+
+  function maybeStartRip() {
+    const gripping = Object.values(hands).filter((h) => h.mode === 'grip');
+    if (gripping.length < 2) return;
+    const [a, b] = gripping;
+    if (a.target.carId !== b.target.carId || a.target.data.partId !== b.target.data.partId) return;
+    const state = a.target.vis.cutStates.get(a.target.data.partId);
+    rip = {
+      carId: a.target.carId,
+      partId: a.target.data.partId,
+      state: createRipState(state.supportRatio, a.target.data.weightKg),
+    };
+    toast(state.loose
+      ? '양손으로 잡았다! 마우스를 아래로 당겨 뜯어라 💪'
+      : '아직 단단하다… 그래도 양손으로 당겨는 봐라 (먼저 갈면 쉬워진다)', 2600);
+  }
+
+  function releaseHand(hand) {
+    const other = hand.name === 'left' ? hands.right : hands.left;
+    if (hand.mode === 'hold') {
+      const drop = hand.target;
+      drop.heldBy.delete(hand.name);
+      hand.mode = 'idle';
+      hand.target = null;
+      if (drop.heldBy.size > 0) {
+        // 양손으로 들던 것을 한 손 놓음: 한 손으로 버틸 수 없으면 떨어진다
+        if (drop.data.weightKg > 14) {
+          for (const name of [...drop.heldBy]) {
+            hands[name].mode = 'idle';
+            hands[name].target = null;
+          }
+          drop.heldBy.clear();
+          dropToGround(drop);
+          toast('한 손으론 못 버텨서 떨어뜨렸다', 2000);
+        }
+        refreshHud();
+        return;
+      }
+      // 가방 입구에 실제로 넣었는가?
+      const partPos = drop.group.position;
+      if (bagState !== 'worn' && isOverBagMouth(partPos, bagMouthWorld())) {
+        const verdict = canInsert(bag, drop.data);
+        if (verdict.ok) {
+          bagInsert(bag, { ...drop.data });
+          removeDrop(drop);
+          bagMesh.refreshContents(bag);
+          toast(`🎒 ${drop.data.name} 가방에 넣었다 (총 ${formatKg(bagWeight(bag))})`, 2400);
+          refreshHud();
+          return;
+        }
+        toast(verdict.reason === 'too-heavy' ? '가방이 무게 한계다 — 안 들어간다' : '가방에 부피가 안 맞는다 — 잘라서 넣어라', 2600);
+        dropToGround(drop);
+        refreshHud();
+        return;
+      }
+      // 저울 위에 놓으면 바로 계량·판매
+      if (isOverScale(partPos, yard.stations.sell.pos)) {
+        const { earned } = engine.sellPart(drop.data);
+        toast(`⚖️ ${drop.data.name} ${formatKg(drop.data.weightKg)} 판매: +${formatWon(earned)}`, 3200);
+        removeDrop(drop);
+        ui.render();
+        refreshHud();
+        return;
+      }
+      dropToGround(drop);
+      refreshHud();
+      return;
+    }
+    if (hand.mode === 'bag') {
+      hand.mode = 'idle';
+      if (other.mode === 'bag') {
+        refreshHud();
+        return; // 다른 손이 아직 들고 있다
+      }
+      placeBagOnGround();
+      refreshHud();
+      return;
+    }
+    if (hand.mode === 'grip' || hand.mode === 'cut' || hand.mode === 'grip-drop' || hand.mode === 'grip-bag') {
+      hand.mode = 'idle';
+      hand.target = null;
+      hand.lastUv = null;
+      if (rip && Object.values(hands).filter((h) => h.mode === 'grip').length < 2) rip = null;
+      updateLookFreeze();
+      refreshHud();
+    }
+  }
+
+  function dropToGround(drop, throwVelocity = null) {
+    const pos = drop.group.position;
+    drop.body.pos = { x: pos.x, y: Math.max(pos.y, 0.4), z: pos.z };
     const front = new THREE.Vector3();
     camera.getWorldDirection(front);
-    const pos = player.position3.add(front.multiplyScalar(0.9));
-    mesh.position.set(pos.x, 1.1, pos.z);
-    scene.add(mesh);
-    dropSeq += 1;
-    mesh.userData.dropId = dropSeq;
-    drops.push({
-      id: dropSeq,
-      group: mesh,
-      body: createDropBody({
-        position: { x: pos.x, y: 1.1, z: pos.z },
-        velocity: { x: front.x * 1.2, y: 0.6, z: front.z * 1.2 },
-        radius: 0.3,
-      }),
-      data: item,
-    });
-    toast(`${item.name} 내려놓았다`, 1500);
+    drop.body.vel = throwVelocity ?? { x: front.x * 0.5, y: 0.2, z: front.z * 0.5 };
+    drop.body.resting = false;
+    drop.body.bounces = 0;
+  }
+
+  function placeBagOnGround() {
+    bagState = 'ground';
+    bagMesh.group.visible = true;
+    // 저울 근처면 플랫폼 위에, 아니면 눈앞 바닥에
+    const front = new THREE.Vector3();
+    camera.getWorldDirection(front);
+    const pos = player.position3.add(front.multiplyScalar(0.95));
+    const scalePos = yard.stations.sell.pos;
+    if (Math.hypot(pos.x - scalePos.x, pos.z - scalePos.z) < 1.7) {
+      bagMesh.group.position.set(scalePos.x, 0.24, scalePos.z);
+      toast('🎒 가방을 저울에 올렸다 — G로 내용물 판매', 2600);
+    } else {
+      bagMesh.group.position.set(pos.x, 0, pos.z);
+      bagMesh.group.rotation.y = player.yaw + Math.PI;
+      toast('🎒 가방을 내려놨다 — 부품을 입구에 넣어라', 2200);
+    }
+  }
+
+  function toggleWearBag() {
+    if (bagState === 'held') {
+      for (const hand of Object.values(hands)) {
+        if (hand.mode === 'bag' || hand.mode === 'grip-bag') hand.mode = 'idle';
+      }
+      bagState = 'worn';
+      bagMesh.group.visible = false;
+      toast(`🎒 가방을 메었다 (${formatKg(bagWeight(bag))}) — 넣으려면 F로 내려놔라`, 2600);
+    } else if (bagState === 'worn') {
+      placeBagOnGround();
+    } else {
+      toast('가방을 먼저 손으로 잡아라 (조준 + 클릭)', 2200);
+      return;
+    }
     refreshHud();
+  }
+
+  function confirmSellOrStore() {
+    const nearSell = stationDistance('sell') < 4.2;
+    const nearWarehouse = stationDistance('warehouse') < 4.2;
+    const bagOnScale = bagState === 'ground'
+      && Math.hypot(bagMesh.group.position.x - yard.stations.sell.pos.x, bagMesh.group.position.z - yard.stations.sell.pos.z) < 1.7;
+    if (bagOnScale && bag.items.length) {
+      const items = bagEmpty(bag);
+      let earned = 0;
+      let kg = 0;
+      for (const item of items) {
+        earned += engine.sellPart(item).earned;
+        kg += item.weightKg;
+      }
+      bagMesh.refreshContents(bag);
+      toast(`⚖️ 가방 내용물 ${formatKg(kg)} 판매 완료: +${formatWon(earned)}`, 3800);
+      ui.render();
+      refreshHud();
+      return;
+    }
+    if (nearWarehouse && bagState === 'ground' && bag.items.length) {
+      const items = bagEmpty(bag);
+      let stored = 0;
+      const remain = [];
+      for (const item of items) {
+        const { storedKg, overflowKg } = engine.storePart(item);
+        stored += storedKg;
+        if (overflowKg > 0.001) remain.push({ ...item, weightKg: Math.round(overflowKg * 10) / 10 });
+      }
+      bag.items = remain;
+      bagMesh.refreshContents(bag);
+      toast(remain.length ? `창고에 ${formatKg(stored)} 보관 — 나머지는 가방에 남았다` : `창고에 ${formatKg(stored)} 보관 완료`, 3400);
+      ui.render();
+      refreshHud();
+      return;
+    }
+    if (nearSell && pocket.length) {
+      const items = pocket.splice(0);
+      let earned = 0;
+      for (const item of items) earned += engine.sellPart(item).earned;
+      toast(`👖 주머니 고철 판매: +${formatWon(earned)}`, 3200);
+      ui.render();
+      refreshHud();
+      return;
+    }
+    toast('저울에 가방을 올리고 G, 또는 창고 앞에서 가방 내려놓고 G', 2600);
+  }
+
+  /* ---------- 입력 ---------- */
+  player.onMouseDown = (button) => {
+    const hand = button === 0 ? hands.left : hands.right;
+    const shiftKey = player.keys.has('ShiftLeft') || player.keys.has('ShiftRight');
+    startHandAction(hand, shiftKey);
+  };
+  player.onMouseUp = (button) => {
+    releaseHand(button === 0 ? hands.left : hands.right);
+  };
+  player.onMouseMove = (dx, dy) => {
+    for (const hand of Object.values(hands)) {
+      if (hand.mode === 'cut' || hand.mode === 'grip') {
+        hand.offset.x += dx;
+        hand.offset.y += dy;
+        const len = Math.hypot(hand.offset.x, hand.offset.y);
+        if (len > 320) {
+          hand.offset.x *= 320 / len;
+          hand.offset.y *= 320 / len;
+        }
+      }
+      if (hand.mode === 'cut') cutStroke(hand, dx, dy);
+    }
+    if (rip && dy > 0) {
+      const { done } = applyRip(rip.state, dy, 0);
+      if (done) finishRip();
+    }
+  };
+
+  function finishRip() {
+    const gripping = Object.values(hands).filter((h) => h.mode === 'grip');
+    if (gripping.length < 2 || !rip) return;
+    const target = gripping[0].target;
+    const state = target.vis.cutStates.get(target.data.partId);
+    const analysis = analyzeSupport(state);
+    rip = null;
+    detachPart(target.vis, target.instance, target.data, Math.max(0.08, analysis.mainCells / (CUT_GRID * CUT_GRID)), { intoHands: true });
+  }
+
+  function renderPocket() {
+    const pocketValue = pocket.reduce((sum, i) => sum + engine.partValue(i), 0);
+    el.pocketBody.innerHTML = `
+      <div>💰 돈 ${formatWon(engine.state.money)} · 빚 ${formatWon(engine.state.debtRemaining)}</div>
+      <div>✂️ 도구 ${engine.tool.name} (힘 ${engine.stats().power.toFixed(2)})</div>
+      <div style="margin-top:.5rem"><strong>주머니</strong> ${pocket.length ? '' : '<span class="muted">비어 있음 (작은 조각은 잡으면 주머니행)</span>'}</div>
+      ${pocket.map((i) => `<div>· ${i.name} ${formatKg(i.weightKg)} (${MATERIALS[i.material].name})</div>`).join('')}
+      ${pocket.length ? `<div class="muted">예상 ${formatWon(pocketValue)} — 저울 앞에서 G로 판매</div>` : ''}
+      <div style="margin-top:.5rem"><strong>가방</strong> ${formatKg(bagWeight(bag))} · ${bag.items.length}개</div>
+      ${bag.items.map((i) => `<div>· ${i.name} ${formatKg(i.weightKg)}</div>`).join('')}
+    `;
   }
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Tab') {
       e.preventDefault();
-      if (started) setMenu(!menuOpen);
+      if (started && !pocketOpen) setMenu(!menuOpen);
       return;
     }
     if (!player.locked || menuOpen) return;
     if (e.code === 'KeyE') {
-      if (aimedDrop) pickup(aimedDrop);
-      else {
-        const near = nearestStation();
-        if (!near) return;
-        if (near.id === 'sell') sellCarried();
-        else if (near.id === 'warehouse') storeCarried();
-        else if (near.id === 'npc') {
-          const msg = engine.npc();
-          toast(`👴 ${msg.speaker}: ${msg.text}`, 5200);
+      pocketOpen = !pocketOpen;
+      el.pocketPanel.classList.toggle('open', pocketOpen);
+      if (pocketOpen) renderPocket();
+    } else if (pocketOpen) {
+      return;
+    } else if (e.code === 'KeyF') {
+      toggleWearBag();
+    } else if (e.code === 'KeyG') {
+      confirmSellOrStore();
+    } else if (e.code === 'KeyQ') {
+      // 들고 있는 부품 던지기
+      for (const hand of Object.values(hands)) {
+        if (hand.mode === 'hold') {
+          const drop = hand.target;
+          const front = new THREE.Vector3();
+          camera.getWorldDirection(front);
+          for (const name of [...drop.heldBy]) {
+            hands[name].mode = 'idle';
+            hands[name].target = null;
+          }
+          drop.heldBy.clear();
+          dropToGround(drop, { x: front.x * 4.2, y: 2.4, z: front.z * 4.2 });
+          toast(`${drop.data.name} 던졌다`, 1400);
+          break;
         }
       }
-    } else if (e.code === 'KeyQ') {
-      dropCarried();
+      refreshHud();
     }
   });
 
@@ -491,6 +1015,7 @@ export function startFpGame() {
   });
   player.onLockChange = (locked) => {
     el.crosshair.style.opacity = locked ? '1' : '0';
+    if (!locked) cancelHandActions();
     if (!locked && started && !menuOpen) {
       el.start.classList.remove('hidden');
       el.start.querySelector('.start-title').textContent = '일시정지 — 클릭해서 계속';
@@ -508,44 +1033,85 @@ export function startFpGame() {
   /* ---------- 프롬프트/게이지 ---------- */
   function refreshPrompt() {
     let prompt = '';
-    if (aimedPart) {
-      const { data } = aimedPart;
-      const state = workStateFor(data);
-      const progress = workProgress(state);
-      const weak = engine.stats().power < data.requiredPower;
-      el.gauge.classList.add('show');
+    let gaugeShow = false;
+    if (rip) {
+      const progress = Math.min(1, rip.state.force / rip.state.needed);
+      gaugeShow = true;
       el.gaugeFill.style.width = `${progress * 100}%`;
-      const boltText = state.kind === 'bolt'
-        ? ` · 볼트 ${boltsLoosened(state)}/${state.boltsTotal} 풀림` : '';
-      el.gaugeLabel.textContent =
-        `${data.name} · ${MATERIALS[data.material].name} ${formatKg(data.weightKg)} · 작업 ${Math.floor(progress * 100)}%${boltText}`
-        + (isLoosened(state) && progress < 1 ? ' · 느슨해졌다!' : '');
-      prompt = weak
-        ? `⚠️ 도구가 약해 오래 걸린다 (힘 ${data.requiredPower} 권장) — ${WORK_LABEL[state.kind]}`
-        : WORK_LABEL[state.kind];
-    } else {
-      el.gauge.classList.remove('show');
-      if (aimedDrop) {
-        const { data } = aimedDrop;
-        prompt = `[E] ${data.name} 줍기 (${formatKg(data.weightKg)} · 예상 ${formatWon(engine.partValue(data))})`;
-      } else {
-        const near = nearestStation();
-        if (near?.id === 'sell') {
-          const value = carry.items.reduce((sum, i) => sum + engine.partValue(i), 0);
-          prompt = carry.items.length
-            ? `[E] 저울에 올려 팔기 — ${formatKg(carryWeight(carry))} · 예상 ${formatWon(value)}`
-            : '저울 · 판매 — 뜯은 부품을 수레에 실어 와라';
-        } else if (near?.id === 'warehouse') {
-          prompt = carry.items.length
-            ? `[E] 창고에 보관 (${formatKg(carryWeight(carry))}) — 시세 오를 때 Tab에서 팔기`
-            : '창고 — 보관할 부품을 실어 와라';
-        } else if (near?.id === 'npc') {
-          prompt = '[E] 왕고철 영감님과 얘기';
-        }
-      }
+      el.gaugeLabel.textContent = `💪 양손 뜯기 ${Math.floor(progress * 100)}% — 아래로 당겨라!`;
+      prompt = '마우스 아래로 당기기 (양손 홀드 유지)';
+    } else if (aimed?.type === 'part') {
+      const state = aimed.vis.cutStates.get(aimed.data.partId);
+      gaugeShow = true;
+      el.gaugeFill.style.width = `${state.supportRatio * 100}%`;
+      el.gaugeLabel.textContent = `${aimed.data.name} · ${MATERIALS[aimed.data.material].name} ${formatKg(aimed.data.weightKg)}`
+        + ` · 지지 잔여 ${Math.round(state.supportRatio * 100)}%`
+        + (state.loose ? ' · 느슨해졌다! 양손으로 뜯어라' : '');
+      prompt = state.loose
+        ? '클릭(양손) 잡고 아래로 당겨 뜯기 · Shift+클릭 잡기 · 그냥 클릭도 잡기'
+        : `클릭 홀드+마우스 이동 = ${engine.tool.name}로 갈기 (간 부분만 갈림) · Shift+클릭 = 잡기`;
+    } else if (aimed?.type === 'drop') {
+      const { data } = aimed;
+      const need = handsNeeded(data.weightKg);
+      prompt = need === 'pocket'
+        ? `클릭 ${data.name} 주머니에 넣기 (${formatKg(data.weightKg)})`
+        : need === 'one'
+          ? `클릭 홀드 ${data.name} 들기 (${formatKg(data.weightKg)} · 예상 ${formatWon(engine.partValue(data))}) · Shift+클릭 갈기`
+          : need === 'two'
+            ? `${data.name} ${formatKg(data.weightKg)} — 양손으로 잡아 들어라 (좌+우 클릭)`
+            : `${data.name} ${formatKg(data.weightKg)} — 너무 무겁다. 클릭해서 잘라 나눠라`;
+    } else if (aimed?.type === 'bag') {
+      prompt = `클릭 가방 들기 (${formatKg(bagWeight(bag))}) · 부품은 입구에 실제로 넣어야 수납됨`;
+    } else if (aimed?.type === 'npc') {
+      prompt = '클릭 왕고철 영감님과 얘기';
+    } else if (stationDistance('sell') < 4.2) {
+      prompt = '저울 · 가방을 올려놓고 G 판매 / 부품은 저울 위에 놓으면 바로 판매';
+    } else if (stationDistance('warehouse') < 4.2) {
+      prompt = '창고 · 가방 내려놓고 G 보관';
     }
+    el.gauge.classList.toggle('show', gaugeShow);
     el.prompt.textContent = prompt;
     el.prompt.style.opacity = prompt ? '1' : '0';
+    // 가상 손 커서 (절단/잡기 중 마우스 오프셋 표시)
+    for (const hand of Object.values(hands)) {
+      const cursor = hand.name === 'left' ? el.cursorLeft : el.cursorRight;
+      const active = hand.mode === 'cut' || hand.mode === 'grip';
+      cursor.style.opacity = active ? '1' : '0';
+      if (active) {
+        cursor.style.transform = `translate(calc(-50% + ${hand.offset.x}px), calc(-50% + ${hand.offset.y}px))`;
+      }
+    }
+  }
+
+  /* ---------- 든 물건/가방 변환 ---------- */
+  const tmpV = new THREE.Vector3();
+  function handAnchorWorld(side, out) {
+    out.set(side * 0.34, -0.34, -0.85);
+    return camera.localToWorld(out);
+  }
+
+  function updateHeld(dt) {
+    for (const drop of drops) {
+      if (drop.heldBy.size === 0) continue;
+      if (drop.heldBy.size === 2) {
+        handAnchorWorld(0, tmpV);
+        tmpV.y -= 0.12;
+      } else {
+        handAnchorWorld(drop.heldBy.has('left') ? -1 : 1, tmpV);
+      }
+      drop.group.position.lerp(tmpV, Math.min(1, dt * 14));
+      drop.group.rotation.x += (0.15 - drop.group.rotation.x) * Math.min(1, dt * 6);
+      drop.group.rotation.z += (0 - drop.group.rotation.z) * Math.min(1, dt * 6);
+      drop.body.pos = { x: drop.group.position.x, y: drop.group.position.y, z: drop.group.position.z };
+    }
+    if (bagState === 'held') {
+      const holders = Object.values(hands).filter((h) => h.mode === 'bag');
+      const side = holders.length === 2 ? 0 : holders[0]?.name === 'left' ? -1 : 1;
+      handAnchorWorld(side, tmpV);
+      tmpV.y -= BAG_MOUTH_HEIGHT + 0.05;
+      bagMesh.group.position.lerp(tmpV, Math.min(1, dt * 12));
+      bagMesh.group.rotation.y += (player.yaw + Math.PI - bagMesh.group.rotation.y) * Math.min(1, dt * 8);
+    }
   }
 
   /* ---------- 메인 루프 ---------- */
@@ -557,58 +1123,60 @@ export function startFpGame() {
     elapsed += dt;
 
     player.update(dt);
-    updateAim();
+    aimed = player.locked && !menuOpen && !pocketOpen ? raycastAim() : null;
 
-    // 하이라이트
-    if (carModel) {
-      for (const instance of carModel.getParts()) {
-        instance.setHighlight(aimedPart?.instance === instance);
-      }
-      carModel.update(dt, elapsed);
-      // 느슨해진 부품 처짐 + 작업 중 흔들림
-      for (const [partId, state] of workStates) {
-        const instance = carModel.getPart(partId);
-        if (!instance || instance.detached) continue;
-        const p = workProgress(state);
-        const sag = p > LOOSEN_AT ? (p - LOOSEN_AT) / (1 - LOOSEN_AT) : 0;
+    // 하이라이트 + 느슨한 부품 처짐/흔들림
+    for (const vis of carVisuals.values()) {
+      vis.model.update(dt, elapsed);
+      for (const instance of vis.model.getParts()) {
+        instance.setHighlight(aimed?.type === 'part' && aimed.instance === instance);
+        if (instance.detached) continue;
+        const state = vis.cutStates.get(instance.id);
+        const sag = state.loose ? (0.35 - state.supportRatio) / 0.35 : 0;
         instance.group.position.copy(instance.basePosition);
-        instance.group.position.y -= sag * 0.07;
+        instance.group.position.y -= sag * 0.09;
         instance.group.rotation.copy(instance.baseRotation);
-        instance.group.rotation.z += sag * 0.06;
-        if (workingPartId === partId) {
-          instance.group.position.x += (Math.random() - 0.5) * 0.012;
-          instance.group.position.y += (Math.random() - 0.5) * 0.012;
-        }
+        instance.group.rotation.z += sag * 0.1 + (sag > 0 ? Math.sin(elapsed * 7 + instance.basePosition.x) * 0.012 * sag : 0);
       }
     }
 
-    // 홀드/당기기 시간 진행
-    if (workingPartId && aimedPart?.data.partId === workingPartId) {
-      const state = workStateFor(aimedPart.data);
-      const power = engine.stats().power;
-      if (state.kind === 'hold') afterWork(aimedPart.instance, aimedPart.data, applyHold(state, dt, power));
-      else if (state.kind === 'pull') afterWork(aimedPart.instance, aimedPart.data, applyPull(state, 0, dt, power));
-      if (aimedPart && aimedPart.distance > WORK_RANGE + 0.4) player.onMouseUp();
+    // 양손 뜯기 홀드 시간 힘
+    if (rip) {
+      const { done } = applyRip(rip.state, 0, dt);
+      const gripping = Object.values(hands).filter((h) => h.mode === 'grip');
+      if (gripping.length === 2) {
+        const target = gripping[0].target;
+        target.instance.group.position.x += (Math.random() - 0.5) * 0.02;
+        target.instance.group.position.y += (Math.random() - 0.5) * 0.015;
+      }
+      if (done) finishRip();
     }
 
     // 떨어진 부품 물리
     for (const drop of drops) {
+      if (drop.heldBy.size > 0) continue;
       stepDrop(drop.body, dt);
       drop.group.position.set(drop.body.pos.x, drop.body.pos.y, drop.body.pos.z);
       drop.group.rotation.x = drop.body.rot.x;
       drop.group.rotation.y = drop.body.rot.y;
       drop.group.rotation.z = drop.body.rot.z;
     }
+    updateHeld(dt);
 
-    // 도구 뷰모델 움직임
-    const scrubbing = workingPartId !== null;
-    toolView.position.x = 0.34 + (scrubbing ? Math.sin(elapsed * 26) * 0.035 : 0);
-    toolView.position.y = -0.32 + (scrubbing ? Math.cos(elapsed * 26) * 0.02 : Math.sin(elapsed * 1.8) * 0.006);
-    toolView.rotation.z = 0.1 + (scrubbing ? Math.sin(elapsed * 26) * 0.14 : 0);
+    // 손 뷰모델 움직임
+    for (const hand of Object.values(hands)) {
+      const view = handViews[hand.name];
+      const side = hand.name === 'left' ? -1 : 1;
+      const busy = hand.mode !== 'idle';
+      view.group.position.x = view.basePos.x + (hand.mode === 'cut' ? Math.sin(elapsed * 30) * 0.02 : 0);
+      view.group.position.y = view.basePos.y
+        + (hand.mode === 'cut' ? Math.cos(elapsed * 30) * 0.014 : Math.sin(elapsed * 1.8 + side) * 0.006)
+        + (busy ? 0.05 : 0);
+      view.clipper.visible = hand.mode === 'cut' || hand.mode === 'idle';
+      view.group.rotation.z = side * 0.12 + (hand.mode === 'grip' ? side * -0.25 : 0);
+    }
 
-    // 왕고철 idle 흔들림
     yard.npcGroup.rotation.y = -Math.PI / 2.4 + Math.sin(elapsed * 0.7) * 0.08;
-
     particles.update(dt);
     refreshPrompt();
     renderer.render(scene, camera);
@@ -616,5 +1184,5 @@ export function startFpGame() {
   refreshHud();
   frame();
 
-  return { engine, player, scene, camera, renderer };
+  return { engine, player, scene, camera, renderer, hands, bag, pocket, drops, carVisuals };
 }

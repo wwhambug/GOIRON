@@ -26,7 +26,7 @@ test('hudModel derives debt percent and next tool', () => {
   engine.state.debtRemaining = 50_000_000;
   const hud = hudModel(engine);
   assert.equal(hud.debtPaidPercent, 50);
-  assert.equal(hud.nextTool.name, '렌치');
+  assert.equal(hud.nextTool.name, '핀셋', '손톱깎이 다음 도구는 핀셋');
   assert.equal(hud.nextTool.affordable, true);
 });
 
@@ -44,7 +44,7 @@ test('carModel marks hittable and too-strong parts', () => {
   const engine = new GameEngine({ storage: memoryStorage() });
   engine.spawnCar(0);
   const car = carModel(engine);
-  assert.equal(car.parts.find((p) => p.partId === 'bolt-set').hittable, true);
+  assert.equal(car.parts.find((p) => p.partId === 'bolt-set').hittable, false, '손톱깎이는 클릭커 판정으론 약하다 (FP 절단은 느리게 가능)');
   assert.equal(car.parts.find((p) => p.partId === 'engine-block').tooStrong, true);
   assert.equal(car.progressPercent, 0);
 });
