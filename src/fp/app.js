@@ -20,6 +20,9 @@ import { mountUi } from '../ui/app.js';
 import { formatKg, formatWon } from '../ui/viewmodel.js';
 import { buildYard } from './world.js';
 import { PlayerController } from './player.js';
+import { ToolViewmodel } from './viewmodel.js';
+import { SoundEngine } from './sound.js';
+import { DestructionFX } from '../scene/DestructionFX.js';
 import { buildBagMesh, BAG_MOUTH_HEIGHT } from './bag.js';
 import { createDropBody, stepDrop } from './logic.js';
 import {
@@ -107,6 +110,8 @@ export function startFpGame() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -115,34 +120,14 @@ export function startFpGame() {
   const yard = buildYard(scene);
   const particles = new Particles(scene);
 
-  /* 양손 뷰모델 (손 + 손톱깎이) */
-  function buildHandView(side) {
-    const group = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: 0xd9a37e, roughness: 0.8 });
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.16), skin);
-    group.add(palm);
-    for (let i = 0; i < 4; i += 1) {
-      const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.011, 0.085, 6), skin);
-      finger.rotation.x = Math.PI / 2.3;
-      finger.position.set(-0.03 + i * 0.02, 0.012, -0.11);
-      group.add(finger);
-    }
-    const clipper = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0xb9c0c8, metalness: 0.9, roughness: 0.3 });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.075), steel);
-    blade.position.z = -0.035;
-    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.09), steel);
-    lever.position.set(0, 0.018, 0.01);
-    lever.rotation.x = -0.28;
-    clipper.add(blade, lever);
-    clipper.position.set(0, 0.035, -0.13);
-    group.add(clipper);
-    group.position.set(side * 0.3, -0.3, -0.58);
-    group.rotation.set(0.3, side * -0.22, side * 0.12);
-    camera.add(group);
-    return { group, clipper, basePos: group.position.clone() };
-  }
-  const handViews = { left: buildHandView(-1), right: buildHandView(1) };
+  /* 양손 뷰모델(손톱깎이→상위 도구) + 임팩트 FX + 절차생성 사운드 */
+  const viewmodel = new ToolViewmodel(camera, { hands: ['left', 'right'] });
+  const audio = new SoundEngine();
+  const fx = new DestructionFX(scene, camera, { groundY: 0 });
+  // 손/도구가 해질녘 조명에서 묻히지 않게 카메라에 붙인 약한 필 라이트
+  const handLight = new THREE.PointLight(0xffdfb8, 0.5, 2.5, 2);
+  handLight.position.set(0.15, 0.25, 0.15);
+  camera.add(handLight);
 
   const player = new PlayerController(camera, renderer.domElement, {
     colliders: yard.colliders,
@@ -172,6 +157,8 @@ export function startFpGame() {
   let menuOpen = false;
   let pocketOpen = false;
   let dropSeq = 0;
+  let stepAccum = 0;
+  let lastWalked = 0;
   const raycaster = new THREE.Raycaster();
   raycaster.far = 9;
 
@@ -184,7 +171,7 @@ export function startFpGame() {
     handLeft: $('#hand-left'), handRight: $('#hand-right'),
     cursorLeft: $('#cursor-left'), cursorRight: $('#cursor-right'),
     pocketPanel: $('#pocket'), pocketBody: $('#pocket-body'),
-    bagHud: $('#bag-hud'),
+    bagHud: $('#bag-hud'), sound: $('#sound-toggle'),
   };
   let toastTimer = null;
   function toast(message, ms = 3400) {
@@ -193,6 +180,28 @@ export function startFpGame() {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.toast.classList.remove('show'), ms);
   }
+
+  function refreshSoundButton() {
+    if (!el.sound) return;
+    el.sound.textContent = audio.muted ? '🔇' : '🔊';
+    el.sound.title = audio.muted ? '소리 켜기 (M)' : '소리 끄기 (M)';
+    el.sound.classList.toggle('muted', audio.muted);
+  }
+  refreshSoundButton();
+  if (el.sound) {
+    el.sound.addEventListener('click', (e) => {
+      e.stopPropagation();
+      audio.unlock();
+      audio.toggleMuted();
+      refreshSoundButton();
+      toast(audio.muted ? '🔇 소리 꺼짐 (M)' : '🔊 소리 켜짐', 1400);
+    });
+  }
+  function ensureAudio() {
+    if (audio.unlock()) refreshSoundButton();
+  }
+  window.addEventListener('pointerdown', ensureAudio, { passive: true });
+  window.addEventListener('keydown', ensureAudio);
 
   function handText(hand) {
     switch (hand.mode) {
@@ -492,6 +501,23 @@ export function startFpGame() {
     const alpha = vis.alpha.get(data.partId);
     const worldPos = new THREE.Vector3();
     instance.group.getWorldPosition(worldPos);
+    // 분리 임팩트: 금속 파열음 + 스파크 + 먼지 + 셰이크
+    audio.metalSnap(detached.weightKg);
+    fx.sparks(worldPos, {
+      count: 16 + Math.floor(Math.min(40, detached.weightKg * 0.5)),
+      speed: 3.2 + Math.min(3, detached.weightKg / 40),
+      size: 0.055, life: 0.45,
+    });
+    fx.dust(worldPos, { count: 8 + Math.floor(Math.min(18, detached.weightKg / 8)), size: 0.16, life: 1.0 });
+    if (detached.weightKg >= 20) {
+      fx.shockwave(new THREE.Vector3(worldPos.x, 0.08, worldPos.z), {
+        maxRadius: 1.1 + Math.min(2.2, detached.weightKg / 60), life: 0.5,
+      });
+    }
+    fx.shakeCamera(Math.min(0.16, 0.045 + detached.weightKg / 420), 0.26);
+    for (const hand of Object.values(hands)) {
+      if (hand.mode === 'grip' || hand.mode === 'cut') viewmodel.kick(0.05, hand.name);
+    }
     const outward = new THREE.Vector3(worldPos.x - vis.model.root.position.x, 0, worldPos.z - vis.model.root.position.z);
     if (outward.lengthSq() < 0.01) outward.set(0, 0, 1);
     outward.normalize();
@@ -553,6 +579,10 @@ export function startFpGame() {
       for (const chunk of result.chunks) {
         stampAlphaCells(target.vis.alpha.get(data.partId), chunk.cellIndices);
         spawnChunk(worldPos, data, chunk.fraction);
+      }
+      if (result.chunks.length) {
+        fx.dust(worldPos, { count: 4, size: 0.12, life: 0.7, color: '#9a7452' });
+        audio.thud(Math.min(30, data.weightKg * 0.3));
       }
       if (result.shouldFall || result.consumed) {
         detachPart(target.vis, target.instance, data, Math.max(0.08, result.mainFraction));
@@ -625,6 +655,13 @@ export function startFpGame() {
     }
     hand.lastUv = uv;
     particles.burst(hit.point, 2);
+    audio.sandScrub(Math.min(1.4, strokePx / 16));
+    if (engine.state.toolId === 'grinder') {
+      const dir = new THREE.Vector3().copy(hit.point).sub(camera.position).normalize().negate();
+      if (Math.random() < 0.6) { fx.cutSparks(hit.point, dir, { amount: 1 }); audio.sparkFizz(); }
+    } else if (Math.random() < 0.3) {
+      fx.dust(hit.point, { count: 1, size: 0.075, life: 0.45, color: '#a07348' });
+    }
     if (result) handleCutResult(target, result);
   }
 
@@ -700,6 +737,7 @@ export function startFpGame() {
       if (need === 'pocket') {
         pocket.push({ ...drop.data });
         removeDrop(drop);
+        audio.pickup();
         toast(`👖 ${drop.data.name} 주머니에 넣었다 (E로 확인)`, 2000);
         refreshHud();
         return;
@@ -784,6 +822,7 @@ export function startFpGame() {
           bagInsert(bag, { ...drop.data });
           removeDrop(drop);
           bagMesh.refreshContents(bag);
+          audio.cartLoad();
           toast(`🎒 ${drop.data.name} 가방에 넣었다 (총 ${formatKg(bagWeight(bag))})`, 2400);
           refreshHud();
           return;
@@ -796,6 +835,8 @@ export function startFpGame() {
       // 저울 위에 놓으면 바로 계량·판매
       if (isOverScale(partPos, yard.stations.sell.pos)) {
         const { earned } = engine.sellPart(drop.data);
+        audio.scaleDing();
+        yard.setScaleText(`${drop.data.weightKg.toFixed(1)} kg`, '판매 완료');
         toast(`⚖️ ${drop.data.name} ${formatKg(drop.data.weightKg)} 판매: +${formatWon(earned)}`, 3200);
         removeDrop(drop);
         ui.render();
@@ -885,6 +926,8 @@ export function startFpGame() {
         kg += item.weightKg;
       }
       bagMesh.refreshContents(bag);
+      audio.scaleDing();
+      yard.setScaleText(`${kg.toFixed(1)} kg`, '판매 완료');
       toast(`⚖️ 가방 내용물 ${formatKg(kg)} 판매 완료: +${formatWon(earned)}`, 3800);
       ui.render();
       refreshHud();
@@ -901,6 +944,7 @@ export function startFpGame() {
       }
       bag.items = remain;
       bagMesh.refreshContents(bag);
+      audio.cartLoad();
       toast(remain.length ? `창고에 ${formatKg(stored)} 보관 — 나머지는 가방에 남았다` : `창고에 ${formatKg(stored)} 보관 완료`, 3400);
       ui.render();
       refreshHud();
@@ -910,6 +954,8 @@ export function startFpGame() {
       const items = pocket.splice(0);
       let earned = 0;
       for (const item of items) earned += engine.sellPart(item).earned;
+      audio.scaleDing();
+      yard.setScaleText(`${items.reduce((a, i) => a + i.weightKg, 0).toFixed(1)} kg`, '판매 완료');
       toast(`👖 주머니 고철 판매: +${formatWon(earned)}`, 3200);
       ui.render();
       refreshHud();
@@ -953,6 +999,7 @@ export function startFpGame() {
     const state = target.vis.cutStates.get(target.data.partId);
     const analysis = analyzeSupport(state);
     rip = null;
+    fx.shakeCamera(0.13, 0.32);
     detachPart(target.vis, target.instance, target.data, Math.max(0.08, analysis.mainCells / (CUT_GRID * CUT_GRID)), { intoHands: true });
   }
 
@@ -970,6 +1017,14 @@ export function startFpGame() {
   }
 
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM') {
+      e.preventDefault();
+      ensureAudio();
+      audio.toggleMuted();
+      refreshSoundButton();
+      toast(audio.muted ? '🔇 소리 꺼짐' : '🔊 소리 켜짐', 1200);
+      return;
+    }
     if (e.code === 'Tab') {
       e.preventDefault();
       if (started && !pocketOpen) setMenu(!menuOpen);
@@ -1011,11 +1066,12 @@ export function startFpGame() {
   el.start.addEventListener('click', () => {
     started = true;
     el.start.classList.add('hidden');
+    ensureAudio();
     player.lock();
   });
   player.onLockChange = (locked) => {
     el.crosshair.style.opacity = locked ? '1' : '0';
-    if (!locked) cancelHandActions();
+    if (!locked) { cancelHandActions(); audio.grinderStop(); }
     if (!locked && started && !menuOpen) {
       el.start.classList.remove('hidden');
       el.start.querySelector('.start-title').textContent = '일시정지 — 클릭해서 계속';
@@ -1028,7 +1084,7 @@ export function startFpGame() {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  window.addEventListener('beforeunload', () => engine.save());
+  window.addEventListener('beforeunload', () => { audio.dispose(); engine.save(); });
 
   /* ---------- 프롬프트/게이지 ---------- */
   function refreshPrompt() {
@@ -1123,6 +1179,7 @@ export function startFpGame() {
     elapsed += dt;
 
     player.update(dt);
+    fx.applyShake(camera, dt);
     aimed = player.locked && !menuOpen && !pocketOpen ? raycastAim() : null;
 
     // 하이라이트 + 느슨한 부품 처짐/흔들림
@@ -1163,26 +1220,61 @@ export function startFpGame() {
     }
     updateHeld(dt);
 
-    // 손 뷰모델 움직임
+    // 1인칭 손/도구 뷰모델 — 손마다 도구·자세 (갈기는 손=문지르기, 잡는 손=당기기)
+    const handKind = { cut: 'sand', grip: 'pull' };
     for (const hand of Object.values(hands)) {
-      const view = handViews[hand.name];
-      const side = hand.name === 'left' ? -1 : 1;
-      const busy = hand.mode !== 'idle';
-      view.group.position.x = view.basePos.x + (hand.mode === 'cut' ? Math.sin(elapsed * 30) * 0.02 : 0);
-      view.group.position.y = view.basePos.y
-        + (hand.mode === 'cut' ? Math.cos(elapsed * 30) * 0.014 : Math.sin(elapsed * 1.8 + side) * 0.006)
-        + (busy ? 0.05 : 0);
-      view.clipper.visible = hand.mode === 'cut' || hand.mode === 'idle';
-      view.group.rotation.z = side * 0.12 + (hand.mode === 'grip' ? side * -0.25 : 0);
+      const holding = hand.mode === 'hold' || hand.mode === 'bag'
+        || hand.mode === 'grip-bag' || hand.mode === 'grip-drop';
+      viewmodel.setTool(holding ? null : engine.state.toolId, hand.name);
+      const partState = hand.target?.type === 'part' && hand.target.vis
+        ? hand.target.vis.cutStates.get(hand.target.data.partId)
+        : null;
+      viewmodel.setStance({
+        moving: player.moving,
+        running: player.running,
+        working: hand.mode === 'cut' || hand.mode === 'grip',
+        kind: handKind[hand.mode] ?? null,
+        progress: partState ? 1 - partState.supportRatio : (hand.mode === 'grip' ? 0.7 : 0),
+      }, hand.name);
+    }
+    viewmodel.update(dt, elapsed);
+
+    // 그라인더 회전음 (갈고 있는 손이 있을 때만)
+    const grinding = engine.state.toolId === 'grinder'
+      && Object.values(hands).some((h) => h.mode === 'cut');
+    if (grinding) {
+      audio.grinderStart();
+      audio.grinderLevel(0.9);
+    } else {
+      audio.grinderStop();
+    }
+
+    // 발걸음 (이동 거리 기준, 콘크리트/흙 구분)
+    const walked = player.walkedMeters - lastWalked;
+    lastWalked = player.walkedMeters;
+    stepAccum += walked;
+    if (player.moving && stepAccum >= (player.running ? 1.65 : 1.4)) {
+      stepAccum = 0;
+      const onPad = Math.abs(player.pos.x) < 12 && Math.abs(player.pos.z) < 8;
+      audio.footstep(onPad ? 'concrete' : 'dirt', player.running ? 1 : 0.8);
+    }
+
+    // 달리면 시야가 살짝 넓어진다
+    const targetFov = player.running ? 77 : 72;
+    if (Math.abs(camera.fov - targetFov) > 0.03) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
     }
 
     yard.npcGroup.rotation.y = -Math.PI / 2.4 + Math.sin(elapsed * 0.7) * 0.08;
+    yard.update(dt, elapsed);
     particles.update(dt);
+    fx.update(dt);
     refreshPrompt();
     renderer.render(scene, camera);
   }
   refreshHud();
   frame();
 
-  return { engine, player, scene, camera, renderer, hands, bag, pocket, drops, carVisuals };
+  return { engine, player, scene, camera, renderer, hands, bag, pocket, drops, carVisuals, audio, viewmodel, fx, yard };
 }

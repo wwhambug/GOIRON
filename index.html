@@ -34,6 +34,14 @@
     #pocket h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
     #pocket .muted { color: #a89f8d; font-size: .85rem; }
     #help { left: 1rem; bottom: 4.2rem; font-size: 0.78rem; color: #cbbfa5; line-height: 1.55; }
+    #vignette { position: fixed; inset: 0; z-index: 4; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 46%, rgba(8,7,5,0.58) 100%); }
+    #sound-toggle { position: fixed; top: 1rem; right: 14.5rem; z-index: 7; width: 2.7rem; height: 2.7rem;
+      padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 1.15rem;
+      background: rgba(20, 18, 15, 0.74); border: 1px solid rgba(242, 183, 5, 0.55); color: #ffd166;
+      cursor: pointer; backdrop-filter: blur(3px); }
+    #sound-toggle:hover { background: rgba(46, 40, 30, 0.9); }
+    #sound-toggle.muted { opacity: 0.6; }
 
     #crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       z-index: 5; color: #fff; font-size: 20px; text-shadow: 0 0 4px #000; opacity: 0;
@@ -98,6 +106,8 @@
 </head>
 <body>
   <div id="game"></div>
+  <div id="vignette"></div>
+  <button id="sound-toggle" title="소리 끄기 (M)" aria-label="소리 토글">🔊</button>
 
   <div id="hud" class="hud-box">
     <div id="hud-money">💰 0원</div>
@@ -109,7 +119,7 @@
     WASD 이동 · Shift 달리기 · 마우스 시점<br />
     좌클릭=왼손 · 우클릭=오른손 (홀드+이동=갈기, Shift+클릭=잡기)<br />
     느슨한 부품 양손 잡고 아래로 당기기=뜯기 · Q 던지기<br />
-    E 주머니 · F 가방 메기/내려놓기 · G 저울 판매/창고 보관 · Tab 장부
+    E 주머니 · F 가방 메기/내려놓기 · G 저울 판매/창고 보관 · Tab 장부 · M 소리
   </div>
   <div id="hand-left" class="hud-box hand-hud">🖐 왼손: 비어 있음</div>
   <div id="hand-right" class="hud-box hand-hud">🖐 오른손: 비어 있음</div>
@@ -139,7 +149,8 @@
         ✂️ <strong>좌클릭=왼손 · 우클릭=오른손</strong> — 홀드하고 움직이면 간 부분만 갈림<br />
         💪 지지 느슨해지면 <strong>양손으로 잡고 아래로 당겨</strong> 뜯기 (Shift+클릭=잡기)<br />
         🎒 가방은 내려놓고 부품을 <strong>입구에 실제로 넣어야</strong> 수납됨 · <strong>F</strong> 메기/내려놓기<br />
-        👖 <strong>E</strong> 주머니 확인 · <strong>G</strong> 저울 판매/창고 보관 · <strong>Q</strong> 던지기 · <strong>Tab</strong> 장부
+        👖 <strong>E</strong> 주머니 확인 · <strong>G</strong> 저울 판매/창고 보관 · <strong>Q</strong> 던지기 · <strong>Tab</strong> 장부<br />
+        🔊 해질녘 폐차장 사운드는 시작 클릭 후 켜져요 · <strong>M</strong> 음소거 (헤드폰 권장)
       </div>
       <div class="start-title">클릭해서 출근하기</div>
       <p class="mobile-note">※ 데스크톱 키보드+마우스 전용 프로토타입입니다. 모바일 터치 조이스틱은 아직 없어요.</p>

@@ -27,6 +27,9 @@ export class PlayerController {
     this.locked = false;
     this.lookFrozen = false;
     this.bobTime = 0;
+    this.moving = false; // 뷰모델·발소리용
+    this.running = false;
+    this.walkedMeters = 0; // 누적 이동 거리
     this.onLockChange = () => {};
     this.onMouseMove = () => {}; // (dx, dy) 작업 제스처용
     this.onMouseDown = () => {};
@@ -101,22 +104,26 @@ export class PlayerController {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iz -= 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
-    const moving = ix !== 0 || iz !== 0;
-    if (moving && this.locked) {
+    const moving = (ix !== 0 || iz !== 0) && this.locked;
+    this.moving = moving;
+    this.running = moving && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+    if (moving) {
       const len = Math.hypot(ix, iz);
       ix /= len;
       iz /= len;
-      const running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const running = this.running;
       const speed = (running ? this.runSpeed : this.walkSpeed) * this.speedFactor;
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
       // 전방 = (-sin, -cos), 우측 = (cos, -sin)
       const dx = (-sin * iz + cos * ix) * speed * dt;
       const dz = (-cos * iz - sin * ix) * speed * dt;
+      const before = { x: this.pos.x, z: this.pos.z };
       moveWithColliders(this.pos, { x: dx, z: dz }, this.radius, this.colliders, this.bounds);
+      this.walkedMeters += Math.hypot(this.pos.x - before.x, this.pos.z - before.z);
       this.bobTime += dt * (running ? 11 : 8);
     }
-    const bob = moving && this.locked ? Math.sin(this.bobTime) * 0.035 : 0;
+    const bob = moving ? Math.sin(this.bobTime) * 0.035 : 0;
     this.applyCamera(bob);
   }
 

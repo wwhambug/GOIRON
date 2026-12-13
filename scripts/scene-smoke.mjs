@@ -50,7 +50,7 @@ console.log('\n[1] shared/constants.js 계약');
 check('경차 기본 부품 12종', shared.CAR_TIERS[0].partIds.length === 12, `${shared.CAR_TIERS[0].partIds.length}`);
 check('전체 부품 카탈로그 확장', shared.PARTS.length >= 21, `${shared.PARTS.length}종`);
 check('재질 6종(희귀 포함)', Object.keys(shared.MATERIALS).length >= 4, Object.keys(shared.MATERIALS).join(','));
-check('도구 6종', shared.TOOLS.length === 6, shared.TOOLS.map((t) => `${t.id}:${t.power}`).join(' '));
+check('도구 6종 이상(손톱깎이 포함)', shared.TOOLS.length >= 6, shared.TOOLS.map((t) => `${t.id}:${t.power}`).join(' '));
 check('중복 partId 없음', new Set(shared.PARTS.map((p) => p.id)).size === shared.PARTS.length);
 check('씬 HP 표가 전체 부품 커버', shared.PARTS.every((p) => PART_HP[p.id] > 0),
   shared.PARTS.filter((p) => !PART_HP[p.id]).map((p) => p.id).join(',') || '전체');
