@@ -16,7 +16,7 @@
  */
 
 import * as THREE from 'three';
-import { PARTS, PART_BY_ID } from '../shared/constants.js';
+import { CAR_TIERS, PARTS, PART_BY_ID, RARE_CARS } from '../shared/constants.js';
 
 const CAR_WIDTH = 1.46;
 const BODY_WIDTH = 1.26;   // 메인 보디 폭 — 휀더/도어가 여기에 붙는다
@@ -24,44 +24,37 @@ const WHEEL_R = 0.285;
 
 /** 부품 체력(작업량). 뮤즈 경제와 무관한 씬 내부 밸런싱 값. */
 const PART_HP = {
-  'bolt-set': 12,
-  wiring: 26,
-  battery: 34,
-  radiator: 40,
-  alternator: 40,
-  door: 90,
-  hood: 70,
-  bumper: 60,
-  'wheel-set': 130,
-  exhaust: 90,
-  catalytic: 110,
-  'engine-block': 320,
+  'bolt-set': 12, wiring: 26, battery: 34, radiator: 40, alternator: 40,
+  door: 90, hood: 70, bumper: 60, 'wheel-set': 130, exhaust: 90,
+  catalytic: 110, 'engine-block': 320,
+  sunroof: 70, turbo: 120, gearbox: 260, chassis: 900,
+  'bus-door': 180, 'aircon-unit': 200, 'chrome-trim': 40,
+  'v8-engine': 700, 'armor-plate': 520, cannon: 640,
 };
 
 /** 같은 계열은 압도적 화력에서 한 번에 우수수 뜯긴다. */
 const PART_FAMILY = {
-  'bolt-set': 'fastener',
-  'wheel-set': 'wheel',
-  door: 'panel',
-  hood: 'panel',
-  bumper: 'panel',
+  'bolt-set': 'fastener', 'wheel-set': 'wheel',
+  door: 'panel', hood: 'panel', bumper: 'panel', sunroof: 'panel', 'bus-door': 'panel',
   wiring: 'harness',
-  battery: 'mechanical',
-  radiator: 'mechanical',
-  alternator: 'mechanical',
-  exhaust: 'mechanical',
-  catalytic: 'mechanical',
-  'engine-block': 'engine',
+  battery: 'mechanical', radiator: 'mechanical', alternator: 'mechanical',
+  exhaust: 'mechanical', catalytic: 'mechanical', turbo: 'mechanical',
+  gearbox: 'mechanical', 'aircon-unit': 'mechanical',
+  'engine-block': 'engine', 'v8-engine': 'engine',
+  chassis: 'chassis',
+  'chrome-trim': 'trim',
+  'armor-plate': 'armor',
+  cannon: 'weapon',
 };
 
 /** 부품별 기본 제스처(없으면 도구 기본값). */
 const PART_GESTURE = {
-  'bolt-set': 'circular',
-  wiring: 'drag',
-  door: 'line',
+  'bolt-set': 'circular', wiring: 'drag',
+  door: 'line', sunroof: 'line', 'bus-door': 'line',
+  'chrome-trim': 'drag', 'armor-plate': 'line', cannon: 'tap',
 };
 
-/** 부품 로컬 좌표계의 약점 위치 (크리티컬 판정 기준). */
+/** 부품 약점 위치 (차 기준 좌표 → 부품 그룹 로컬로 변환해 쓴다). */
 const WEAKPOINT_LOCAL = {
   'bolt-set': [1.10, 0.375, 0.80],
   'wheel-set': [1.10, 0.44, 0.75],
@@ -72,14 +65,23 @@ const WEAKPOINT_LOCAL = {
   battery: [1.02, 0.80, -0.38],
   radiator: [1.42, 0.49, 0.30],
   alternator: [1.16, 0.74, 0.42],
-  exhaust: [-1.20, 0.30, 0.42],
+  exhaust: [-1.20, 0.30, 0.44],
   catalytic: [-0.06, 0.30, 0.34],
   'engine-block': [1.20, 0.93, 0.02],
+  sunroof: [-0.55, 1.51, 0.28],
+  turbo: [1.34, 0.90, -0.20],
+  gearbox: [0.45, 0.44, 0.10],
+  chassis: [1.20, 0.30, 0.45],
+  'bus-door': [0.55, 1.10, 0.68],
+  'aircon-unit': [-0.60, 1.66, 0.0],
+  'chrome-trim': [1.72, 0.96, 0.30],
+  'v8-engine': [1.20, 1.00, 0.0],
+  'armor-plate': [0.10, 0.90, 0.70],
+  cannon: [0.70, 1.64, 0.0],
 };
 
-/** 차량 등급별 크기/체력 배율 (CAR_TIERS 순서와 대응). */
-const VEHICLE_SCALE = [1, 1.12, 1.45, 1.7, 1.92];
-const VEHICLE_HP = [1, 1.7, 3.2, 5.5, 9];
+/** 차량 등급별 크기 배율 (CAR_TIERS 순서와 대응). */
+const VEHICLE_SCALE = [1, 1.15, 1.3, 1.55, 1.85];
 
 /* ------------------------------------------------------------------ *
  * 텍스처 (녹 / 글로우) — 캔버스로 즉석 생성
@@ -179,11 +181,22 @@ function createPalette() {
   });
   const plastic = new THREE.MeshStandardMaterial({ color: 0x2b2f34, side: THREE.DoubleSide, metalness: 0.15, roughness: 0.72 });
   const bay = new THREE.MeshStandardMaterial({ color: 0x14161a, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.85 });
+  const titanium = new THREE.MeshStandardMaterial({
+    color: 0x8fa3b8, side: THREE.DoubleSide, metalness: 0.94, roughness: 0.3,
+    emissive: 0x0a1a2a, emissiveIntensity: 0.5,
+  });
+  const platinum = new THREE.MeshStandardMaterial({
+    color: 0xe8eef4, side: THREE.DoubleSide, metalness: 0.98, roughness: 0.16,
+    emissive: 0x2a2a33, emissiveIntensity: 0.45,
+  });
   const lamp = new THREE.MeshStandardMaterial({
     color: 0xfff2cf, side: THREE.DoubleSide, emissive: 0xffe7a8, emissiveIntensity: 1.1, roughness: 0.2,
   });
 
-  return { rust, iron, ironDark, copper, aluminum, catalyst, rubber, glass, plastic, bay, lamp };
+  return {
+    rust, iron, ironDark, copper, aluminum, catalyst, titanium, platinum,
+    rubber, glass, plastic, bay, lamp,
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -345,18 +358,26 @@ class PartInstance {
 
 export class CarModel {
   /**
-   * @param {{ tier?: number, catalog?: Array }} options
+   * @param {{ tier?: number, partIds?: string[], rareKind?: string|null }} options
    */
-  constructor({ tier = 0, catalog = PARTS } = {}) {
+  constructor({ tier = 0, partIds = null, rareKind = null } = {}) {
     this.root = new THREE.Group();
     this.root.name = 'CarModel';
     this.shell = new THREE.Group();
     this.shell.name = 'shell';
     this.root.add(this.shell);
 
-    this.tier = Math.max(0, Math.min(VEHICLE_SCALE.length - 1, Number(tier) || 0));
-    this.scaleFactor = VEHICLE_SCALE[this.tier];
-    this.hpScale = VEHICLE_HP[this.tier];
+    const tierIndex = Math.max(0, Math.min(CAR_TIERS.length - 1, Number(tier) || 0));
+    const tierDef = CAR_TIERS[tierIndex];
+    const rareDef = rareKind ? RARE_CARS.find((r) => r.kind === rareKind) : null;
+    const def = rareDef || tierDef;
+
+    this.tier = tierIndex;
+    this.tierName = def.name;
+    this.rareKind = rareDef ? rareDef.kind : null;
+    this.scaleFactor = VEHICLE_SCALE[tierIndex] * (rareDef ? 1.08 : 1);
+    // 등급이 올라도 "때리는 횟수"가 급증하지 않도록 완만하게만 단단해진다
+    this.hpScale = Math.min(1.8, Math.pow(def.durabilityScale || 1, 0.35));
 
     this.palette = createPalette();
     this.parts = new Map();
@@ -364,10 +385,16 @@ export class CarModel {
     this.settlePitch = 0;
     this.elapsed = 0;
 
+    const ids = (partIds || def.partIds || []).filter((id) => PART_BY_ID[id]);
     this._buildShell();
-    catalog.forEach((def) => this._buildPart(def));
+    ids.forEach((id) => this._buildPart(PART_BY_ID[id]));
 
     this.root.scale.setScalar(this.scaleFactor);
+  }
+
+  /** 재질 id → 팔레트 (모르는 재질은 철로) */
+  materialFor(materialId) {
+    return this.palette[materialId] || this.palette.iron;
   }
 
   get group() {
@@ -902,6 +929,241 @@ export class CarModel {
     const pan = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.10, 0.44), p.iron);
     pan.position.y = -0.20;
     group.add(pan);
+    return group;
+  }
+
+  /* ---------------- 상위 티어·희귀차 부품 ---------------- */
+
+  _part_sunroof() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(-0.55, 1.475, 0);
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.04, 1.02), p.ironDark);
+    frame.castShadow = true;
+    group.add(frame);
+
+    const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.03, 0.88), p.glass);
+    glassPanel.position.y = 0.02;
+    group.add(glassPanel);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.02, 0.05), p.aluminum);
+    rail.position.set(0, 0.03, 0.44);
+    group.add(rail);
+    return group;
+  }
+
+  _part_turbo() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(1.34, 0.85, -0.18);
+
+    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.075, 0.14, 16), p.aluminum);
+    housing.rotation.z = Math.PI / 2;
+    housing.castShadow = true;
+    group.add(housing);
+
+    const snail = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.045, 10, 20), p.aluminum);
+    snail.rotation.y = Math.PI / 2;
+    snail.position.x = -0.06;
+    group.add(snail);
+
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.28, 8), p.ironDark);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(0, -0.04, 0.16);
+    group.add(pipe);
+    return group;
+  }
+
+  _part_gearbox() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(0.45, 0.40, 0.05);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.42), p.ironDark);
+    body.castShadow = true;
+    group.add(body);
+
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.16, 0.18, 16), p.iron);
+    bell.rotation.z = Math.PI / 2;
+    bell.position.x = -0.28;
+    group.add(bell);
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 8), p.iron);
+    shaft.rotation.z = Math.PI / 2;
+    shaft.position.x = -0.85;
+    group.add(shaft);
+    return group;
+  }
+
+  _part_chassis() {
+    const p = this.palette;
+    const group = new THREE.Group();
+
+    [-1, 1].forEach((side) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.13, 0.13), p.ironDark);
+      rail.position.set(-0.05, 0.29, side * 0.42);
+      rail.castShadow = true;
+      group.add(rail);
+    });
+
+    [-1.05, 0, 1.05].forEach((x) => {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.84), p.ironDark);
+      cross.position.set(x, 0.29, 0);
+      group.add(cross);
+    });
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), p.iron);
+    pad.position.set(1.2, 0.36, 0);
+    group.add(pad);
+    return group;
+  }
+
+  _part_bus_door() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(0.45, 0.95, 0.655);
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.05), p.iron);
+    frame.castShadow = true;
+    group.add(frame);
+
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.55, 0.055), p.glass);
+    win.position.set(0, 0.22, 0.01);
+    group.add(win);
+
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.04), p.ironDark);
+    handle.position.set(-0.36, 0.0, 0.05);
+    group.add(handle);
+
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.06, 0.2), p.ironDark);
+    step.position.set(0, -0.58, 0.06);
+    group.add(step);
+    return group;
+  }
+
+  _part_aircon_unit() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(-0.60, 1.56, 0);
+
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.16, 0.9), p.aluminum);
+    box.castShadow = true;
+    group.add(box);
+
+    [-0.3, 0, 0.3].forEach((x) => {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 0.7), p.bay);
+      vent.position.set(x, 0.09, 0);
+      group.add(vent);
+    });
+
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.5, 6), p.copper);
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(-0.55, -0.06, 0.2);
+    group.add(pipe);
+    return group;
+  }
+
+  _part_chrome_trim() {
+    const p = this.palette;
+    const group = new THREE.Group();
+
+    const front = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.22), p.platinum);
+    front.position.set(1.71, 0.94, 0);
+    group.add(front);
+
+    const hoodStrip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.02, 0.04), p.platinum);
+    hoodStrip.position.set(1.30, 0.99, 0);
+    group.add(hoodStrip);
+
+    [-1, 1].forEach((side) => {
+      const sideStrip = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.035, 0.025), p.platinum);
+      sideStrip.position.set(-0.2, 0.62, side * 0.68);
+      group.add(sideStrip);
+    });
+    return group;
+  }
+
+  _part_v8_engine() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(1.18, 0.80, 0);
+    group.scale.setScalar(0.78);
+
+    const block = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.42, 0.72), p.ironDark);
+    block.castShadow = true;
+    group.add(block);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.12, 0.66), p.iron);
+    head.position.y = 0.26;
+    group.add(head);
+
+    const cover = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.07, 0.5), p.platinum);
+    cover.position.y = 0.36;
+    group.add(cover);
+
+    for (let i = 0; i < 4; i += 1) {
+      [-1, 1].forEach((side) => {
+        const plug = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.15, 8), p.copper);
+        plug.position.set(-0.18 + i * 0.12, 0.42, side * 0.16);
+        group.add(plug);
+      });
+    }
+
+    [-1, 1].forEach((side) => {
+      for (let i = 0; i < 4; i += 1) {
+        const runner = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 6), p.ironDark);
+        runner.rotation.x = Math.PI / 2;
+        runner.position.set(-0.18 + i * 0.12, 0.12, side * 0.40);
+        group.add(runner);
+      }
+    });
+    return group;
+  }
+
+  _part_armor_plate() {
+    const p = this.palette;
+    const group = new THREE.Group();
+
+    [-1, 1].forEach((side) => {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.62, 0.05), p.titanium);
+      plate.position.set(0.05, 0.88, side * 0.665);
+      plate.castShadow = plate.receiveShadow = true;
+      group.add(plate);
+
+      for (let i = 0; i < 4; i += 1) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.06, 6), p.ironDark);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(-0.55 + i * 0.36, 0.88, side * 0.70);
+        group.add(bolt);
+      }
+    });
+    return group;
+  }
+
+  _part_cannon() {
+    const p = this.palette;
+    const group = new THREE.Group();
+    group.position.set(0.55, 1.60, 0);
+
+    const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.24, 0.16, 14), p.ironDark);
+    mount.position.y = -0.14;
+    group.add(mount);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 1.35, 14), p.titanium);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(0.3, 0, 0);
+    barrel.castShadow = true;
+    group.add(barrel);
+
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 14), p.ironDark);
+    muzzle.rotation.z = Math.PI / 2;
+    muzzle.position.set(0.98, 0, 0);
+    group.add(muzzle);
+
+    const breech = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.22), p.ironDark);
+    breech.position.set(-0.32, 0, 0);
+    group.add(breech);
     return group;
   }
 

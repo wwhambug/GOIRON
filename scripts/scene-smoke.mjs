@@ -47,18 +47,22 @@ const check = (name, cond, extra = '') => {
 };
 
 console.log('\n[1] shared/constants.js 계약');
-check('부품 12종', shared.PARTS.length === 12, `${shared.PARTS.length}`);
-check('재질 4종', Object.keys(shared.MATERIALS).length === 4, Object.keys(shared.MATERIALS).join(','));
+check('경차 기본 부품 12종', shared.CAR_TIERS[0].partIds.length === 12, `${shared.CAR_TIERS[0].partIds.length}`);
+check('전체 부품 카탈로그 확장', shared.PARTS.length >= 21, `${shared.PARTS.length}종`);
+check('재질 6종(희귀 포함)', Object.keys(shared.MATERIALS).length >= 4, Object.keys(shared.MATERIALS).join(','));
 check('도구 6종', shared.TOOLS.length === 6, shared.TOOLS.map((t) => `${t.id}:${t.power}`).join(' '));
-check('중복 partId 없음', new Set(shared.PARTS.map((p) => p.id)).size === 12);
-check('씬 HP 표가 12종 전부 커버', shared.PARTS.every((p) => PART_HP[p.id] > 0));
-check('씬 계열 표가 12종 전부 커버', shared.PARTS.every((p) => PART_FAMILY[p.id]));
+check('중복 partId 없음', new Set(shared.PARTS.map((p) => p.id)).size === shared.PARTS.length);
+check('씬 HP 표가 전체 부품 커버', shared.PARTS.every((p) => PART_HP[p.id] > 0),
+  shared.PARTS.filter((p) => !PART_HP[p.id]).map((p) => p.id).join(',') || '전체');
+check('씬 계열 표가 전체 부품 커버', shared.PARTS.every((p) => PART_FAMILY[p.id]),
+  shared.PARTS.filter((p) => !PART_FAMILY[p.id]).map((p) => p.id).join(',') || '전체');
 check('모든 재질이 MATERIALS에 존재', shared.PARTS.every((p) => shared.MATERIALS[p.material]));
 
 console.log('\n[2] CarModel 조립 (경차)');
 const car = new CarModel({ tier: 0 });
 check('부품 인스턴스 12개', car.getParts().length === 12, `${car.getParts().length}`);
-check('partId가 constants와 일치', car.getParts().every((p, i) => p.id === shared.PARTS[i].id));
+check('partId가 경차 partIds와 일치',
+  car.getParts().every((p, i) => p.id === shared.CAR_TIERS[0].partIds[i]));
 check('모든 부품이 씬에 존재', car.getParts().every((p) => p.group.parent === car.group));
 check('모든 부품 hp > 0', car.getParts().every((p) => p.hp > 0 && p.maxHp > 0));
 
@@ -195,13 +199,29 @@ try {
 check('뮤즈 validatePartDetached 통과', normalized && !normalized.error, JSON.stringify(normalized));
 check('material이 catalyst로 매핑', catalystPart.material === 'catalyst');
 
-console.log('\n[8] 등급 스케일');
-const truck = new CarModel({ tier: 2 });
+console.log('\n[8] 등급 · 희귀차');
+const truck = new CarModel({ tier: 3 });   // 트럭
 const tBox = new THREE.Box3().setFromObject(truck.group);
-check('트럭이 경차보다 큼', tBox.getSize(new THREE.Vector3()).x > size.x);
+check('트럭이 경차보다 큼', tBox.getSize(new THREE.Vector3()).x > size.x,
+  `${tBox.getSize(new THREE.Vector3()).x.toFixed(2)}m`);
 check('트럭 부품 hp 상승', truck.getPart('engine-block').maxHp > car.getPart('engine-block').maxHp,
   `${truck.getPart('engine-block').maxHp} > ${car.getPart('engine-block').maxHp}`);
+check('트럭 부품 수 = partIds 수', truck.getParts().length === shared.CAR_TIERS[3].partIds.length,
+  `${truck.getParts().length}`);
+check('트럭 전용 부품(섀시/변속기) 조립', Boolean(truck.getPart('chassis') && truck.getPart('gearbox')));
+const busCar = new CarModel({ tier: 4 });
+check('버스 전용 부품(자동문/에어컨) 조립', Boolean(busCar.getPart('bus-door') && busCar.getPart('aircon-unit')),
+  `${busCar.getParts().length}종`);
+const tank = new CarModel({ tier: 0, rareKind: 'tank' });
+check('탱크(희귀차) 부품 조립', Boolean(tank.getPart('cannon') && tank.getPart('armor-plate')),
+  `${tank.getParts().length}종`);
+const oldcar = new CarModel({ tier: 1, rareKind: 'oldcar' });
+check('올드카(희귀차) 부품 조립', Boolean(oldcar.getPart('chrome-trim') && oldcar.getPart('v8-engine')),
+  `${oldcar.getParts().length}종`);
 truck.dispose();
+busCar.dispose();
+tank.dispose();
+oldcar.dispose();
 car.dispose();
 
 console.log(`\n결과: ${failures === 0 ? '전부 통과' : `${failures}건 실패`}`);

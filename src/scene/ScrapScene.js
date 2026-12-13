@@ -804,8 +804,8 @@ export class ScrapScene {
 
   /* ------------------------- 공개 API ------------------------- */
 
-  /** 차량 스폰(tier: 0~4) */
-  spawnCar(tier = this.currentTier) {
+  /** 차량 스폰(tier: 0~4, rareKind: 'oldcar'|'tank'|null) */
+  spawnCar(tier = this.currentTier, rareKind = null) {
     this._delayed.length = 0;
     if (this.car) {
       this.car.dispose();
@@ -815,11 +815,12 @@ export class ScrapScene {
     if (this.hovered) this.hovered.setHighlight(false);
     this.hovered = null;
 
-    const car = new CarModel({ tier });
+    const car = new CarModel({ tier, rareKind });
     car.group.position.set(0, 0.02, 0);
     this.scene.add(car.group);
     this.car = car;
     this.currentTier = car.tier;
+    this.currentRareKind = car.rareKind;
 
     const s = car.scaleFactor;
     this.controls.target.set(0, 0.85 * s, 0);

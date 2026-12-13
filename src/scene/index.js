@@ -39,7 +39,8 @@ export function initScene(container, engine) {
     scene,
     spawnCar(tier = 0) {
       if (engine && typeof engine.spawnCar === 'function') engine.spawnCar(tier);
-      scene.spawnCar(tier);
+      const rareKind = engine && engine.currentCar ? engine.currentCar.rareKind : null;
+      scene.spawnCar(tier, rareKind);
       return scene.car;
     },
     setTool(toolId) {
