@@ -9,6 +9,8 @@ export const MATERIALS = {
   copper:   { id: 'copper',   name: '구리',     basePrice: 9000 },
   aluminum: { id: 'aluminum', name: '알루미늄', basePrice: 2000 },
   catalyst: { id: 'catalyst', name: '촉매',     basePrice: 120000 },
+  titanium: { id: 'titanium', name: '티타늄',   basePrice: 450000, rare: true },
+  platinum: { id: 'platinum', name: '백금',     basePrice: 900000, rare: true },
 };
 
 export const MATERIAL_IDS = Object.keys(MATERIALS);
@@ -40,17 +42,52 @@ export const PARTS = [
   { id: 'exhaust',     name: '배기 파이프', material: 'iron',     weightKg: 8,    requiredPower: 8, rarity: 'common' },
   { id: 'catalytic',   name: '촉매 변환기', material: 'catalyst', weightKg: 0.6,  requiredPower: 8, rarity: 'rare' },
   { id: 'engine-block',name: '엔진 블록',   material: 'iron',     weightKg: 85,   requiredPower: 20, rarity: 'uncommon' },
+  // Higher-tier parts (세단 이상에서 등장)
+  { id: 'sunroof',     name: '선루프',      material: 'aluminum', weightKg: 9,    requiredPower: 3,  rarity: 'uncommon' },
+  { id: 'turbo',       name: '터보차저',    material: 'aluminum', weightKg: 7,    requiredPower: 8,  rarity: 'rare' },
+  { id: 'gearbox',     name: '변속기',      material: 'iron',     weightKg: 55,   requiredPower: 8,  rarity: 'uncommon' },
+  { id: 'chassis',     name: '섀시 프레임', material: 'iron',     weightKg: 180,  requiredPower: 50, rarity: 'uncommon' },
+  { id: 'bus-door',    name: '버스 자동문', material: 'aluminum', weightKg: 38,   requiredPower: 20, rarity: 'uncommon' },
+  { id: 'aircon-unit', name: '버스 에어컨', material: 'copper',   weightKg: 26,   requiredPower: 20, rarity: 'rare' },
+  // 희귀차 전용 부품 (올드카/탱크)
+  { id: 'chrome-trim', name: '크롬 장식',   material: 'platinum', weightKg: 0.5,  requiredPower: 3,  rarity: 'epic' },
+  { id: 'v8-engine',   name: 'V8 엔진',     material: 'iron',     weightKg: 220,  requiredPower: 20, rarity: 'epic' },
+  { id: 'armor-plate', name: '장갑판',      material: 'titanium', weightKg: 140,  requiredPower: 50, rarity: 'epic' },
+  { id: 'cannon',      name: '주포',        material: 'titanium', weightKg: 300,  requiredPower: 150, rarity: 'epic' },
 ];
 
 export const PART_BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p]));
 
-/** Car tiers the scene can spawn. MVP ships tier 0 only. */
+/**
+ * Car tiers the scene can spawn, 경차→버스.
+ * weightScale multiplies part scrap yield, durabilityScale multiplies part
+ * HP, rewardScale multiplies skill-point value of a full teardown.
+ * A tier unlocks when the player owns a tool with at least requiredPower
+ * AND has destroyed unlockCars cars in total.
+ */
+const BASE_PARTS = [
+  'bolt-set', 'wiring', 'battery', 'radiator', 'alternator', 'door',
+  'hood', 'bumper', 'wheel-set', 'exhaust', 'catalytic', 'engine-block',
+];
 export const CAR_TIERS = [
-  { tier: 0, name: '경차', partIds: PARTS.map((p) => p.id) },
-  { tier: 1, name: '세단', partIds: PARTS.map((p) => p.id) },
-  { tier: 2, name: '트럭', partIds: PARTS.map((p) => p.id) },
-  { tier: 3, name: '버스', partIds: PARTS.map((p) => p.id) },
-  { tier: 4, name: '탱크', partIds: PARTS.map((p) => p.id) },
+  { tier: 0, name: '경차', requiredPower: 1,  unlockCars: 0,  weightScale: 1,   durabilityScale: 1,   rewardScale: 1,
+    partIds: BASE_PARTS },
+  { tier: 1, name: '세단', requiredPower: 3,  unlockCars: 3,  weightScale: 1.6, durabilityScale: 1.8, rewardScale: 2,
+    partIds: [...BASE_PARTS, 'sunroof', 'turbo'] },
+  { tier: 2, name: 'SUV',  requiredPower: 8,  unlockCars: 10, weightScale: 2.4, durabilityScale: 3,   rewardScale: 4,
+    partIds: [...BASE_PARTS, 'sunroof', 'turbo', 'gearbox'] },
+  { tier: 3, name: '트럭', requiredPower: 20, unlockCars: 25, weightScale: 4,   durabilityScale: 5,   rewardScale: 8,
+    partIds: [...BASE_PARTS, 'gearbox', 'chassis'] },
+  { tier: 4, name: '버스', requiredPower: 50, unlockCars: 50, weightScale: 6.5, durabilityScale: 8,   rewardScale: 16,
+    partIds: [...BASE_PARTS, 'gearbox', 'chassis', 'bus-door', 'aircon-unit'] },
+];
+
+/** Rare cars that can appear during a market spike event. */
+export const RARE_CARS = [
+  { kind: 'oldcar', name: '올드카', weightScale: 2, durabilityScale: 2.5, rewardScale: 20,
+    partIds: [...BASE_PARTS, 'chrome-trim', 'v8-engine'] },
+  { kind: 'tank', name: '탱크', weightScale: 8, durabilityScale: 12, rewardScale: 60,
+    partIds: ['bolt-set', 'wiring', 'battery', 'wheel-set', 'engine-block', 'armor-plate', 'cannon'] },
 ];
 
 /** Skill map sectors, one per radial direction. */

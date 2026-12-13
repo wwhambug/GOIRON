@@ -18,6 +18,11 @@
  * @property {string[]} unlockedNodes - skill node ids in purchase order
  * @property {number} respecCount
  * @property {number} prestigeCount
+ * @property {number} carsDestroyed
+ * @property {number} carSpawnIndex
+ * @property {number} tutorialStep
+ * @property {number|null} lastSeenAt - for offline automation earnings
+ * @property {string[]} unlockedSectors - prestige unlock flags
  * @property {number} seed - skill map + market seed
  */
 

@@ -6,9 +6,11 @@
  *   game emits   'money:changed'  { money, delta, reason }
  *   game emits   'scrap:changed'  { inventory, usedKg, capacityKg }
  *   game emits   'tool:changed'   { toolId }
- *   game emits   'car:spawned'    { tier, partIds }
+ *   game emits   'car:spawned'    { tier, name, rareKind, parts, rare }
+ *   game emits   'car:destroyed'  { name, tier, rareKind, carsDestroyed, bonusSkillPoints }
+ *   game emits   'part:hit'       { partId, hp, maxHp }
  *   game emits   'debt:paid'      { remaining }
- *   game emits   'prestige'       { count }
+ *   game emits   'prestige'       { count, unlockedSectors }
  */
 
 export class EventBus {

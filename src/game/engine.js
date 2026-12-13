@@ -1,7 +1,24 @@
-import { CAR_TIERS, DEBT_TOTAL } from '../shared/constants.js';
+import { DEBT_TOTAL, MATERIALS, MATERIAL_IDS } from '../shared/constants.js';
 import { bus } from '../shared/events.js';
 import { validatePartDetached } from '../shared/types.js';
-import { sellScrap, skillPointsForEarnings, storeScrap } from './economy.js';
+import { applyOfflineEarnings, tickAutomation } from './automation.js';
+import {
+  buildCar,
+  carRemaining,
+  hitPart as hitCarPart,
+  isCarDestroyed,
+  rollRareCar,
+  tierDef,
+  unlockedTier,
+} from './cars.js';
+import {
+  dailyMultiplier,
+  pricePerKg,
+  sellScrap,
+  skillPointsForEarnings,
+  storeScrap,
+} from './economy.js';
+import { advanceTutorial, npcMessage } from './npc.js';
 import { createSaver, memoryStorage } from './save.js';
 import {
   canPurchase,
@@ -15,10 +32,11 @@ import { createState, currentTool, derivedStats, nextTool, warehouseUsedKg } fro
 
 /**
  * Game engine facade. The scene (찰떡) talks to this through the shared
- * event bus plus three direct calls agreed in planning:
- *   spawnCar(tier)   - ask the scene for a car, returns its part list
+ * event bus plus direct calls agreed in planning:
+ *   spawnCar(tier)   - ask for a car, returns its part list
  *   setTool(toolId)  - after buying a tool upgrade
  *   onPartDetached() - scene reports a detached part (also via bus)
+ *   hitPart(partId)  - UI/scene hit; routes to onPartDetached at 0 HP
  */
 export class GameEngine {
   constructor({ storage, seed } = {}) {
@@ -31,11 +49,28 @@ export class GameEngine {
 
   save() {
     this.state.totalEarned = this.totalEarned;
+    this.state.lastSeenAt = Date.now();
     this.saver.save(this.state);
   }
 
   stats() {
     return derivedStats(this.state, totalNodeEffects(this.state));
+  }
+
+  #grantSkillPoints() {
+    const shouldHave = skillPointsForEarnings(this.totalEarned);
+    const alreadyGranted = this.state.skillPointsGranted ?? 0;
+    if (shouldHave > alreadyGranted) {
+      this.state.skillPoints += shouldHave - alreadyGranted;
+      this.state.skillPointsGranted = shouldHave;
+    }
+  }
+
+  #earn(amount, reason) {
+    if (amount <= 0) return;
+    this.totalEarned += amount;
+    this.#grantSkillPoints();
+    bus.emit('money:changed', { money: this.state.money, delta: amount, reason });
   }
 
   /** Scene entry point: a part came off the car. */
@@ -50,8 +85,85 @@ export class GameEngine {
       overflowKg,
       screenPos: part.screenPos,
     });
+    this.#markDetached(part.partId);
+    advanceTutorial(this.state);
     this.save();
     return { storedKg, overflowKg };
+  }
+
+  #markDetached(partId) {
+    const car = this.currentCar;
+    if (!car) return;
+    const part = car.parts.find((p) => p.partId === partId && !p.detached);
+    if (part) {
+      part.detached = true;
+      part.hp = 0;
+    }
+    if (isCarDestroyed(car)) this.#onCarDestroyed(car);
+  }
+
+  #onCarDestroyed(car) {
+    this.state.carsDestroyed = (this.state.carsDestroyed ?? 0) + 1;
+    const bonus = Math.max(1, Math.round(Math.log2(car.rewardScale + 1)));
+    this.state.skillPoints += bonus;
+    bus.emit('car:destroyed', {
+      name: car.name,
+      tier: car.tier,
+      rareKind: car.rareKind,
+      carsDestroyed: this.state.carsDestroyed,
+      bonusSkillPoints: bonus,
+    });
+    advanceTutorial(this.state);
+    this.spawnCar();
+  }
+
+  /**
+   * Hit a part on the current car with the current tool.
+   * On detach, scrap flows through onPartDetached like the scene path.
+   */
+  hitPart(partId, screenPos = null) {
+    if (!this.currentCar) this.spawnCar();
+    const result = hitCarPart(this.currentCar, partId, this.stats().power);
+    if (!result.ok) return result;
+    if (result.detached) {
+      result.part.detached = false;
+      const stored = this.onPartDetached({
+        partId,
+        material: result.part.material,
+        weightKg: result.part.weightKg,
+        rarity: result.part.rarity,
+        screenPos,
+      });
+      return { ...result, detached: true, ...stored };
+    }
+    bus.emit('part:hit', { partId, hp: result.part.hp, maxHp: result.part.maxHp });
+    return result;
+  }
+
+  /** Market rows for the sell panel. */
+  market(date = new Date()) {
+    const mult = this.stats().priceMultiplier;
+    return MATERIAL_IDS.map((id) => ({
+      id,
+      name: MATERIALS[id].name,
+      rare: !!MATERIALS[id].rare,
+      kg: this.state.inventory[id] ?? 0,
+      basePrice: MATERIALS[id].basePrice,
+      multiplier: dailyMultiplier(this.state.seed, id, date),
+      pricePerKg: pricePerKg(this.state.seed, id, date) * mult,
+    }));
+  }
+
+  sellMaterial(materialId, date = new Date()) {
+    const { earned, soldKg } = sellScrap(this.state, {
+      materialId,
+      priceMultiplier: this.stats().priceMultiplier,
+      date,
+    });
+    this.#earn(earned, 'sell');
+    advanceTutorial(this.state);
+    this.save();
+    return { earned, soldKg };
   }
 
   sellAll(date = new Date()) {
@@ -59,16 +171,8 @@ export class GameEngine {
       priceMultiplier: this.stats().priceMultiplier,
       date,
     });
-    if (earned > 0) {
-      this.totalEarned += earned;
-      const shouldHave = skillPointsForEarnings(this.totalEarned);
-      const alreadyGranted = this.state.skillPointsGranted ?? 0;
-      if (shouldHave > alreadyGranted) {
-        this.state.skillPoints += shouldHave - alreadyGranted;
-        this.state.skillPointsGranted = shouldHave;
-      }
-      bus.emit('money:changed', { money: this.state.money, delta: earned, reason: 'sell' });
-    }
+    this.#earn(earned, 'sell');
+    advanceTutorial(this.state);
     this.save();
     return { earned, soldKg };
   }
@@ -80,6 +184,7 @@ export class GameEngine {
     this.state.money -= tool.cost;
     this.setTool(tool.id);
     bus.emit('money:changed', { money: this.state.money, delta: -tool.cost, reason: 'tool' });
+    advanceTutorial(this.state);
     this.save();
     return { ok: true, tool };
   }
@@ -89,7 +194,6 @@ export class GameEngine {
     bus.emit('tool:changed', { toolId });
   }
 
-  /** Pay down 왕고철's debt. Returns remaining debt. */
   repayDebt(amount) {
     const pay = Math.min(amount, this.state.money, this.state.debtRemaining);
     if (pay <= 0) return { ok: false, reason: 'nothing-to-pay', remaining: this.state.debtRemaining };
@@ -105,26 +209,83 @@ export class GameEngine {
   }
 
   /**
-   * Prestige ('고철왕'): debt resets, progress resets, permanent
-   * multiplier grows via prestigeCount (see derivedStats).
+   * Prestige ('고철왕'): debt/progress reset, permanent multiplier grows,
+   * and the factory sector unlocks from the first prestige on.
    */
   prestige() {
     if (!this.canPrestige()) return { ok: false, reason: 'debt-remaining' };
     const count = this.state.prestigeCount + 1;
     const seed = this.state.seed;
+    const unlockedSectors = [...(this.state.unlockedSectors ?? [])];
+    if (!unlockedSectors.includes('factory')) unlockedSectors.push('factory');
     this.state = createState(seed);
     this.state.prestigeCount = count;
+    this.state.unlockedSectors = unlockedSectors;
     this.totalEarned = 0;
-    bus.emit('prestige', { count });
+    this.currentCar = null;
+    bus.emit('prestige', { count, unlockedSectors });
+    this.spawnCar();
     this.save();
-    return { ok: true, count };
+    return { ok: true, count, unlockedSectors };
   }
 
-  spawnCar(tier = 0) {
-    const car = CAR_TIERS[tier] ?? CAR_TIERS[0];
-    this.currentCar = { tier: car.tier, name: car.name, partIds: [...car.partIds] };
-    bus.emit('car:spawned', { ...this.currentCar });
+  /**
+   * Spawn the next car. Without an explicit tier, spawns the highest
+   * unlocked tier, with a rare-car roll during spike events.
+   */
+  spawnCar(tier = null, date = new Date()) {
+    this.state.carSpawnIndex = (this.state.carSpawnIndex ?? 0) + 1;
+    if (tier === null) {
+      const rare = rollRareCar({
+        seed: this.state.seed,
+        spawnIndex: this.state.carSpawnIndex,
+        date,
+        rarityBonus: this.stats().rarityBonus,
+      });
+      if (rare) {
+        this.currentCar = buildCar(rare, { rareKind: rare.kind });
+        bus.emit('car:spawned', { ...this.currentCar, rare: true });
+        return this.currentCar;
+      }
+      tier = unlockedTier(this.state);
+    }
+    this.currentCar = buildCar(tierDef(tier));
+    bus.emit('car:spawned', { ...this.currentCar, rare: false });
     return this.currentCar;
+  }
+
+  carProgress() {
+    if (!this.currentCar) return null;
+    const total = this.currentCar.parts.length;
+    const remaining = carRemaining(this.currentCar);
+    return { total, remaining, destroyed: total - remaining };
+  }
+
+  /** Automation tick (call once per second from the UI loop). */
+  tick(dtSeconds = 1, date = new Date()) {
+    const result = tickAutomation(this.state, this.stats(), dtSeconds, date);
+    if (result.earned > 0) this.#earn(result.earned, 'automation');
+    if (result.producedKg > 0) {
+      bus.emit('scrap:changed', {
+        inventory: { ...this.state.inventory },
+        usedKg: warehouseUsedKg(this.state),
+        capacityKg: this.state.warehouseCapacityKg,
+      });
+      this.save();
+    }
+    return result;
+  }
+
+  /** Offline earnings on load; returns the credited summary. */
+  applyOffline(now = Date.now(), date = new Date()) {
+    const result = applyOfflineEarnings(this.state, this.stats(), now, date);
+    if (result.earned > 0) this.#earn(result.earned, 'offline');
+    this.save();
+    return result;
+  }
+
+  npc(date = new Date()) {
+    return npcMessage(this.state, date);
   }
 
   // --- skill map passthroughs for the UI ---
@@ -134,12 +295,17 @@ export class GameEngine {
       unlocked: node.id === 'core' || this.state.unlockedNodes.includes(node.id),
       visible: isVisible(this.state, node.id),
       purchasable: canPurchase(this.state, node.id).ok,
+      isLastUnlocked:
+        this.state.unlockedNodes[this.state.unlockedNodes.length - 1] === node.id,
     }));
   }
 
   buyNode(id) {
     const result = purchaseNode(this.state, id);
-    if (result.ok) this.save();
+    if (result.ok) {
+      advanceTutorial(this.state);
+      this.save();
+    }
     return result;
   }
 
@@ -155,5 +321,9 @@ export class GameEngine {
 
   get tool() {
     return currentTool(this.state);
+  }
+
+  get nextToolDef() {
+    return nextTool(this.state);
   }
 }

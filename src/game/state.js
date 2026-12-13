@@ -12,6 +12,13 @@ export function createState(seed = 20261213) {
     unlockedNodes: [],
     respecCount: 0,
     prestigeCount: 0,
+    totalEarned: 0,
+    skillPointsGranted: 0,
+    carsDestroyed: 0,
+    carSpawnIndex: 0,
+    tutorialStep: 0,
+    lastSeenAt: null,
+    unlockedSectors: [], // prestige unlock flags, e.g. 'factory'
     seed,
   };
 }

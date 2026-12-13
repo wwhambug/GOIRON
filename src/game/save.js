@@ -1,11 +1,13 @@
 import { createState } from './state.js';
 
 export const SAVE_KEY = 'scrapyard-game-save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 /** Migrations keyed by the version they upgrade FROM. */
 const MIGRATIONS = {
-  // 0: (old) => ({ ...old, prestigeCount: 0 }),
+  // v1 -> v2: car progression / automation / prestige sector fields.
+  // Missing fields are filled from createState defaults during merge.
+  1: (old) => ({ ...old }),
 };
 
 export function serialize(state) {

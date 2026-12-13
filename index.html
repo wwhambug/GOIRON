@@ -3,28 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>폐차장 고철 게임</title>
+  <title>폐차장 고철 게임 — 왕고철의 빚 1억</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #1a1a1a; color: #eee; }
-    #scene { height: 55vh; display: grid; place-items: center; background: #26221e; text-align: center; padding: 1rem; }
-    #hud { padding: 1rem; display: grid; gap: .5rem; }
-    button { padding: .5rem 1rem; border-radius: .5rem; border: 0; cursor: pointer; }
-    .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; background: #14120f; color: #f0ead9; }
+    #scene { height: 42vh; display: grid; place-items: center; background: linear-gradient(#2b2620, #1d1a16); text-align: center; padding: 1rem; border-bottom: 3px solid #f2b705; }
+    #ui { max-width: 860px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+    .panel { background: #201d18; border: 1px solid #3a352c; border-radius: 1rem; padding: 1rem; }
+    .panel h2 { margin: 0 0 .6rem; font-size: 1.1rem; }
+    .muted { color: #a89f8d; font-size: .85rem; }
+    .money { font-size: 1.8rem; font-weight: 800; color: #ffd166; }
+    .hud-main { display: flex; justify-content: space-between; align-items: end; gap: 1rem; flex-wrap: wrap; }
+    .debt { min-width: 240px; flex: 1; }
+    .hud-sub { margin-top: .5rem; color: #d8d0bd; }
+    .bar { height: 10px; background: #35301f; border-radius: 999px; overflow: hidden; margin-top: .35rem; }
+    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, #e4572e, #f2b705); transition: width .3s; }
+    .bar.warehouse > div { background: linear-gradient(90deg, #2e9e6b, #7bd88f); }
+    .npc { border-left: 5px solid #f2b705; }
+    .npc div { margin-top: .3rem; line-height: 1.5; }
+    .parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .5rem; margin-top: .6rem; }
+    button { padding: .55rem .9rem; border-radius: .6rem; border: 1px solid #4a4436; background: #2e2a22; color: #f0ead9; cursor: pointer; font: inherit; }
+    button:hover:not(:disabled) { background: #3d382c; }
+    button:disabled { opacity: .45; cursor: default; }
+    button.primary { background: #f2b705; color: #241d05; font-weight: 700; border: 0; margin-top: .6rem; }
+    .part { display: grid; gap: .35rem; text-align: left; }
+    .part .hp { display: block; height: 6px; background: #171410; border-radius: 999px; overflow: hidden; }
+    .part .hp > span { display: block; height: 100%; background: #e4572e; transition: width .15s; }
+    .market-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .35rem 0; border-bottom: 1px dashed #3a352c; }
+    .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .skillmap canvas { width: 100%; height: auto; border-radius: .7rem; touch-action: none; cursor: grab; }
+    .log { min-height: 3rem; color: #ffd166; }
   </style>
 </head>
 <body>
   <div id="scene"></div>
-  <div id="hud">
-    <div id="status"></div>
-    <div class="row" id="parts"></div>
-    <div class="row">
-      <button id="sell">고철 전부 팔기</button>
-      <button id="tool">다음 도구 사기</button>
-      <button id="repay">빚 갚기 (전액)</button>
-      <button id="prestige">프레스티지 (고철왕)</button>
-    </div>
-    <div id="log"></div>
-  </div>
+  <main id="ui"></main>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
