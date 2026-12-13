@@ -1,0 +1,1 @@
+{"dependencies":{"three":"^0.170.0"},"description":"폐차장 고철 게임 — 핀셋 하나로 시작해 빚 1억을 갚고 고철왕이 되는 Three.js 게임","devDependencies":{"vite":"^6.0.0"},"name":"scrapyard-game","private":true,"scripts":{"build":"vite build","dev":"vite","preview":"vite preview","test":"node --test tests/*.test.js"},"type":"module","version":"0.1.0"}

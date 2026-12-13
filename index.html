@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>폐차장 고철 게임</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #1a1a1a; color: #eee; }
+    #scene { height: 55vh; display: grid; place-items: center; background: #26221e; text-align: center; padding: 1rem; }
+    #hud { padding: 1rem; display: grid; gap: .5rem; }
+    button { padding: .5rem 1rem; border-radius: .5rem; border: 0; cursor: pointer; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div id="scene"></div>
+  <div id="hud">
+    <div id="status"></div>
+    <div class="row" id="parts"></div>
+    <div class="row">
+      <button id="sell">고철 전부 팔기</button>
+      <button id="tool">다음 도구 사기</button>
+      <button id="repay">빚 갚기 (전액)</button>
+      <button id="prestige">프레스티지 (고철왕)</button>
+    </div>
+    <div id="log"></div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
