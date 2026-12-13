@@ -11,15 +11,15 @@
 /** 부품별 손조작 종류. sand=사포/칫솔 문지르기, bolt=원형 드래그,
  *  pull=홀드+당기기, hold=꾹 누르기 게이지. */
 export const WORK_KIND = {
-  'bolt-set': 'bolt',
+  'bolt-left': 'bolt', 'bolt-right': 'bolt',
   wiring: 'pull',
   battery: 'pull',
   radiator: 'sand',
   alternator: 'hold',
-  door: 'sand',
+  'door-left': 'sand', 'door-right': 'sand',
   hood: 'sand',
   bumper: 'sand',
-  'wheel-set': 'bolt',
+  'wheel-left': 'bolt', 'wheel-right': 'bolt', 'wheel-rear-left': 'bolt', 'wheel-rear-right': 'bolt',
   exhaust: 'hold',
   catalytic: 'hold',
   'engine-block': 'hold',
@@ -31,8 +31,12 @@ export const WORK_KIND = {
   'aircon-unit': 'hold',
   'chrome-trim': 'sand',
   'v8-engine': 'hold',
-  'armor-plate': 'sand',
+  'armor-left': 'sand', 'armor-right': 'sand',
   cannon: 'hold',
+  'shell-roof': 'sand', 'shell-left': 'sand', 'shell-right': 'sand',
+  'shell-front': 'sand', 'shell-rear': 'sand', 'shell-floor': 'sand',
+  'glass-front': 'sand', 'glass-rear': 'sand', 'glass-left': 'sand', 'glass-right': 'sand',
+  interior: 'pull',
 };
 
 export const WORK_LABEL = {
@@ -44,7 +48,7 @@ export const WORK_LABEL = {
 
 /** 볼트 개수 (bolt 종류만). */
 export function boltCountFor(partId) {
-  return partId === 'wheel-set' ? 4 : 3;
+  return partId.startsWith('wheel-') ? 4 : 3;
 }
 
 /**

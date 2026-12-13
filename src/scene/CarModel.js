@@ -16,7 +16,7 @@
  */
 
 import * as THREE from 'three';
-import { CAR_TIERS, PARTS, PART_BY_ID, RARE_CARS } from '../shared/constants.js';
+import { CAR_TIERS, PARTS, PART_BY_ID, RARE_CARS, SHELL_PART_IDS } from '../shared/constants.js';
 
 const CAR_WIDTH = 1.46;
 const BODY_WIDTH = 1.26;   // 메인 보디 폭 — 휀더/도어가 여기에 붙는다
@@ -24,18 +24,29 @@ const WHEEL_R = 0.285;
 
 /** 부품 체력(작업량). 뮤즈 경제와 무관한 씬 내부 밸런싱 값. */
 const PART_HP = {
-  'bolt-set': 12, wiring: 26, battery: 34, radiator: 40, alternator: 40,
-  door: 90, hood: 70, bumper: 60, 'wheel-set': 130, exhaust: 90,
+  'bolt-left': 8, 'bolt-right': 8, 'bolt-set': 12, wiring: 26, battery: 34, radiator: 40, alternator: 40,
+  'door-left': 55, 'door-right': 55, door: 90, hood: 70, bumper: 60, 'wheel-left': 80, 'wheel-right': 80, 'wheel-set': 130, exhaust: 90,
   catalytic: 110, 'engine-block': 320,
   sunroof: 70, turbo: 120, gearbox: 260, chassis: 900,
   'bus-door': 180, 'aircon-unit': 200, 'chrome-trim': 40,
-  'v8-engine': 700, 'armor-plate': 520, cannon: 640,
+  'v8-engine': 700, 'armor-left': 300, 'armor-right': 300, 'armor-plate': 520, cannon: 640,
+  'shell-roof': 140, 'shell-left': 180, 'shell-right': 180, 'shell-front': 110,
+  'shell-rear': 120, 'shell-floor': 260, 'glass-front': 30, 'glass-rear': 24,
+  'glass-left': 18, 'glass-right': 18, 'wheel-rear-left': 90, 'wheel-rear-right': 90,
+  interior: 60,
 };
 
 /** 같은 계열은 압도적 화력에서 한 번에 우수수 뜯긴다. */
 const PART_FAMILY = {
-  'bolt-set': 'fastener', 'wheel-set': 'wheel',
-  door: 'panel', hood: 'panel', bumper: 'panel', sunroof: 'panel', 'bus-door': 'panel',
+  'bolt-set': 'fastener', 'bolt-left': 'fastener', 'bolt-right': 'fastener',
+  'wheel-set': 'wheel', 'wheel-left': 'wheel', 'wheel-right': 'wheel',
+  'wheel-rear-left': 'wheel', 'wheel-rear-right': 'wheel',
+  door: 'panel', 'door-left': 'panel', 'door-right': 'panel',
+  hood: 'panel', bumper: 'panel', sunroof: 'panel', 'bus-door': 'panel',
+  'shell-roof': 'shell', 'shell-left': 'shell', 'shell-right': 'shell',
+  'shell-front': 'shell', 'shell-rear': 'shell', 'shell-floor': 'shell',
+  'glass-front': 'glass', 'glass-rear': 'glass', 'glass-left': 'glass', 'glass-right': 'glass',
+  interior: 'interior',
   wiring: 'harness',
   battery: 'mechanical', radiator: 'mechanical', alternator: 'mechanical',
   exhaust: 'mechanical', catalytic: 'mechanical', turbo: 'mechanical',
@@ -43,7 +54,7 @@ const PART_FAMILY = {
   'engine-block': 'engine', 'v8-engine': 'engine',
   chassis: 'chassis',
   'chrome-trim': 'trim',
-  'armor-plate': 'armor',
+  'armor-plate': 'armor', 'armor-left': 'armor', 'armor-right': 'armor',
   cannon: 'weapon',
 };
 
@@ -127,6 +138,9 @@ function makeQuad(a, b, c, d, material) {
   const geo = new THREE.BufferGeometry();
   const verts = new Float32Array([...a, ...b, ...c, ...a, ...c, ...d]);
   geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(
+    new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2,
+  ));
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, material);
 }
@@ -159,17 +173,17 @@ function createPalette() {
   rust.repeat.set(2, 2);
 
   const iron = new THREE.MeshStandardMaterial({
-    color: 0x9aa0a6, map: rust, side: THREE.DoubleSide, metalness: 0.86, roughness: 0.52,
+    color: 0xb8bec6, map: rust, side: THREE.DoubleSide, metalness: 0.35, roughness: 0.55,
   });
   const ironDark = new THREE.MeshStandardMaterial({
-    color: 0x5a5f66, map: rust, side: THREE.DoubleSide, metalness: 0.8, roughness: 0.66,
+    color: 0x7d838c, map: rust, side: THREE.DoubleSide, metalness: 0.35, roughness: 0.66,
   });
   const copper = new THREE.MeshStandardMaterial({
     color: 0xc07545, map: makeNoiseTexture('#b86b3c', 'rgba(60,120,90,0.8)'),
     side: THREE.DoubleSide, metalness: 0.92, roughness: 0.36,
   });
   const aluminum = new THREE.MeshStandardMaterial({
-    color: 0xc3ccd3, side: THREE.DoubleSide, metalness: 0.78, roughness: 0.4,
+    color: 0xc3ccd3, side: THREE.DoubleSide, metalness: 0.45, roughness: 0.42,
   });
   const catalyst = new THREE.MeshStandardMaterial({
     color: 0x9a6bf2, side: THREE.DoubleSide, metalness: 0.9, roughness: 0.28,
@@ -210,7 +224,7 @@ class PartInstance {
     this.group = group;
     this.weakpointLocal = weakpointLocal;
     this.detached = false;
-    this.maxHp = Math.max(1, Math.round((PART_HP[def.id] ?? 40) * hpScale));
+    this.maxHp = Math.max(1, Math.round((PART_HP[def.id] ?? PART_HP[def.id.replace(/-(left|right)$/, '')] ?? 40) * hpScale));
     this.hp = this.maxHp;
     this.basePosition = group.position.clone();
     this.baseRotation = group.rotation.clone();
@@ -385,7 +399,7 @@ export class CarModel {
     this.settlePitch = 0;
     this.elapsed = 0;
 
-    const ids = (partIds || def.partIds || []).filter((id) => PART_BY_ID[id]);
+    const ids = [...new Set([...(partIds || def.partIds || []), ...SHELL_PART_IDS])].filter((id) => PART_BY_ID[id]);
     this._buildShell();
     ids.forEach((id) => this._buildPart(PART_BY_ID[id]));
 
@@ -406,7 +420,7 @@ export class CarModel {
     return [this.shell];
   }
 
-  /* ---------------- 차체 (분해 불가) ---------------- */
+  /* ---------------- 차체 코어 (구역 판 안쪽 어두운 내부) ---------------- */
 
   _buildShell() {
     const p = this.palette;
@@ -436,97 +450,11 @@ export class CarModel {
       curveSegments: 18,
     });
     bodyGeo.translate(0, 0, -BODY_WIDTH / 2);
-    const body = new THREE.Mesh(bodyGeo, p.iron);
+    const body = new THREE.Mesh(bodyGeo, p.bay);
+    body.scale.set(0.985, 0.96, 0.9);
+    body.position.y = 0.01;
     body.castShadow = body.receiveShadow = true;
     g.add(body);
-
-    // 2) 앞 휀더 (엔진룸 옆 벽)
-    [-1, 1].forEach((side) => {
-      const fender = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.34, 0.16), p.iron);
-      fender.position.set(1.30, 0.76, side * 0.60);
-      fender.castShadow = fender.receiveShadow = true;
-      g.add(fender);
-    });
-
-    // 3) 엔진룸 바닥 / 벽 (보닛을 떼면 드러나는 부분)
-    const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 1.10), p.bay);
-    bayFloor.position.set(1.30, 0.50, 0);
-    bayFloor.receiveShadow = true;
-    g.add(bayFloor);
-
-    const firewall = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 1.16), p.bay);
-    firewall.position.set(0.93, 0.75, 0);
-    g.add(firewall);
-
-    // 4) 트렁크
-    const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.10, 1.30), p.ironDark);
-    trunk.position.set(-1.62, 1.02, 0);
-    trunk.castShadow = true;
-    g.add(trunk);
-
-    // 5) 유리 — 앞유리 / 뒷유리 / 뒤쪽 사이드 (차체 단면에 딱 맞는 쿼드)
-    g.add(makeQuad(
-      [0.772, 0.968, -0.60], [0.772, 0.968, 0.60],
-      [0.188, 1.478, 0.575], [0.188, 1.478, -0.575], p.glass,
-    ));
-    g.add(makeQuad(
-      [-1.545, 1.335, -0.545], [-1.545, 1.335, 0.545],
-      [-1.782, 0.855, 0.52], [-1.782, 0.855, -0.52], p.glass,
-    ));
-    [-1, 1].forEach((side) => {
-      const z = side * (BODY_WIDTH / 2 + 0.006);
-      g.add(makeQuad(
-        [-0.78, 1.40, z], [-1.34, 1.35, z], [-1.34, 1.10, z], [-0.78, 1.03, z], p.glass,
-      ));
-    });
-
-    // 6) 실내 (시트/스티어링)
-    [-0.16, 0.16].forEach((z) => {
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.34), p.plastic);
-      seat.position.set(-0.30, 0.80, z);
-      seat.castShadow = true;
-      g.add(seat);
-    });
-    const steering = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.025, 8, 20), p.plastic);
-    steering.position.set(0.12, 1.02, -0.34);
-    steering.rotation.y = Math.PI / 2;
-    steering.rotation.x = 0.45;
-    g.add(steering);
-
-    // 7) 고정 뒷바퀴 + 액슬 (분해 대상 아님)
-    [-1, 1].forEach((side) => {
-      const w = this._makeWheel(p);
-      w.position.set(-1.10, WHEEL_R, side * 0.685);
-      w.rotation.y = side > 0 ? 0 : Math.PI;
-      g.add(w);
-    });
-    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, BODY_WIDTH + 0.1, 10), p.ironDark);
-    axle.rotation.x = Math.PI / 2;
-    axle.position.set(-1.10, WHEEL_R, 0);
-    g.add(axle);
-
-    // 8) 뒷범퍼 (고정)
-    const rb = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 1.42), p.plastic);
-    rb.position.set(-1.76, 0.56, 0);
-    rb.castShadow = true;
-    g.add(rb);
-
-    // 9) 앞 마스크 (범퍼 위 ~ 보닛 아래 틈을 막아 엔진룸이 비치지 않게)
-    const mask = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.30, 1.26), p.plastic);
-    mask.position.set(1.665, 0.755, 0);
-    mask.castShadow = mask.receiveShadow = true;
-    g.add(mask);
-
-    // 10) 헤드/테일 램프
-    [-1, 1].forEach((side) => {
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.26), p.lamp);
-      head.position.set(1.695, 0.82, side * 0.50);
-      g.add(head);
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.10, 0.24),
-        new THREE.MeshStandardMaterial({ color: 0x6b1414, emissive: 0x3d0606, roughness: 0.4 }));
-      tail.position.set(-1.76, 0.80, side * 0.5);
-      g.add(tail);
-    });
   }
 
   _makeWheel(p) {
@@ -631,7 +559,7 @@ export class CarModel {
     this.root.add(group);
 
     // 약점 좌표는 차 기준으로 적어두고, 부품 그룹 로컬로 변환한다
-    const wpCar = WEAKPOINT_LOCAL[def.id];
+    const wpCar = WEAKPOINT_LOCAL[def.id] || WEAKPOINT_LOCAL[def.id.replace(/-(left|right)$/, '')];
     const weakpointLocal = wpCar
       ? new THREE.Vector3(wpCar[0], wpCar[1], wpCar[2]).sub(group.position)
       : null;
@@ -640,30 +568,28 @@ export class CarModel {
       hpScale: this.hpScale,
       weakpointLocal,
     });
-    instance.family = PART_FAMILY[def.id] || 'panel';
-    instance.gesture = PART_GESTURE[def.id] || null;
+    instance.family = PART_FAMILY[def.id] || PART_FAMILY[def.id.replace(/-(left|right)$/, '')] || 'panel';
+    instance.gesture = PART_GESTURE[def.id] || PART_GESTURE[def.id.replace(/-(left|right)$/, '')] || null;
     this.parts.set(def.id, instance);
     this.partOrder.push(instance);
     return instance;
   }
 
-  _part_bolt_set() {
-    const group = new THREE.Group();
-    group.add(this._makeBoltCluster(1, this.palette));
-    group.add(this._makeBoltCluster(-1, this.palette));
-    return group;
-  }
+  _part_bolt_left() { const g = new THREE.Group(); g.add(this._makeBoltCluster(-1, this.palette)); return g; }
+  _part_bolt_right() { const g = new THREE.Group(); g.add(this._makeBoltCluster(1, this.palette)); return g; }
 
-  _part_wheel_set() {
+  _wheelAt(x, side) {
     const group = new THREE.Group();
-    [1, -1].forEach((side) => {
-      const w = this._makeWheel(this.palette);
-      w.position.set(1.10, WHEEL_R, side * 0.685);
-      w.rotation.y = side > 0 ? 0 : Math.PI;
-      group.add(w);
-    });
+    const w = this._makeWheel(this.palette);
+    w.position.set(x, WHEEL_R, side * 0.685);
+    w.rotation.y = side > 0 ? 0 : Math.PI;
+    group.add(w);
     return group;
   }
+  _part_wheel_left() { return this._wheelAt(1.10, -1); }
+  _part_wheel_right() { return this._wheelAt(1.10, 1); }
+  _part_wheel_rear_left() { return this._wheelAt(-1.10, -1); }
+  _part_wheel_rear_right() { return this._wheelAt(-1.10, 1); }
 
   _part_bumper() {
     const p = this.palette;
@@ -722,12 +648,8 @@ export class CarModel {
     return group;
   }
 
-  _part_door() {
-    const group = new THREE.Group();
-    group.add(this._makeDoorPanel(1, this.palette));
-    group.add(this._makeDoorPanel(-1, this.palette));
-    return group;
-  }
+  _part_door_left() { const g = new THREE.Group(); g.add(this._makeDoorPanel(-1, this.palette)); return g; }
+  _part_door_right() { const g = new THREE.Group(); g.add(this._makeDoorPanel(1, this.palette)); return g; }
 
   _part_wiring() {
     const p = this.palette;
@@ -1121,24 +1043,130 @@ export class CarModel {
     return group;
   }
 
-  _part_armor_plate() {
+  _armorSide(side) {
     const p = this.palette;
     const group = new THREE.Group();
-
-    [-1, 1].forEach((side) => {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.62, 0.05), p.titanium);
-      plate.position.set(0.05, 0.88, side * 0.665);
-      plate.castShadow = plate.receiveShadow = true;
-      group.add(plate);
-
-      for (let i = 0; i < 4; i += 1) {
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.06, 6), p.ironDark);
-        bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(-0.55 + i * 0.36, 0.88, side * 0.70);
-        group.add(bolt);
-      }
-    });
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.62, 0.05), p.titanium);
+    plate.position.set(0.05, 0.88, side * 0.665);
+    plate.castShadow = plate.receiveShadow = true;
+    group.add(plate);
+    for (let i = 0; i < 4; i += 1) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.06, 6), p.ironDark);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(-0.55 + i * 0.36, 0.88, side * 0.70);
+      group.add(bolt);
+    }
     return group;
+  }
+  _part_armor_left() { return this._armorSide(-1); }
+  _part_armor_right() { return this._armorSide(1); }
+
+  /* ---------------- 차체 셸 구역 (전 표면 절단 가능) ---------------- */
+
+  _plate(w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  }
+
+  _part_shell_roof() {
+    const p = this.palette; const g = new THREE.Group();
+    g.add(this._plate(1.55, 0.05, 1.24, p.iron, -0.55, 1.475, 0));
+    // A/C 필러
+    [-1, 1].forEach((side) => {
+      g.add(this._plate(0.09, 0.62, 0.07, p.iron, 0.48, 1.22, side * 0.60, 0, 0, 0.72));
+      g.add(this._plate(0.09, 0.58, 0.07, p.iron, -1.42, 1.18, side * 0.58, 0, 0, -0.55));
+      g.add(this._plate(0.08, 0.5, 0.07, p.iron, -0.72, 1.22, side * 0.615));
+    });
+    return g;
+  }
+
+  _shellSide(side) {
+    const p = this.palette; const g = new THREE.Group();
+    const z = side * 0.655;
+    // 뒤 쿼터 패널 + 앞 휀더 + 로커(하단) — 문짝 영역은 비워둔다
+    g.add(this._plate(1.05, 0.72, 0.05, p.iron, -1.22, 0.72, z));
+    g.add(this._plate(0.95, 0.5, 0.05, p.iron, 1.22, 0.72, z));
+    g.add(this._plate(3.3, 0.16, 0.05, p.ironDark, -0.05, 0.36, z));
+    g.add(this._plate(0.72, 0.34, 0.16, p.iron, 1.30, 0.76, side * 0.60)); // 휀더
+    return g;
+  }
+  _part_shell_left() { return this._shellSide(-1); }
+  _part_shell_right() { return this._shellSide(1); }
+
+  _part_shell_front() {
+    const p = this.palette; const g = new THREE.Group();
+    g.add(this._plate(0.06, 0.34, 1.3, p.iron, 1.70, 0.72, 0));
+    g.add(this._plate(0.05, 0.30, 1.26, p.plastic, 1.665, 0.755, 0)); // 마스크
+    [-1, 1].forEach((side) => {
+      g.add(this._plate(0.06, 0.12, 0.26, p.lamp, 1.695, 0.82, side * 0.50)); // 헤드램프
+    });
+    g.add(this._plate(0.06, 0.46, 1.16, p.bay, 0.93, 0.75, 0)); // 방화벽
+    return g;
+  }
+
+  _part_shell_rear() {
+    const p = this.palette; const g = new THREE.Group();
+    g.add(this._plate(0.06, 0.62, 1.3, p.iron, -1.76, 0.72, 0));
+    g.add(this._plate(0.30, 0.10, 1.30, p.ironDark, -1.62, 1.02, 0)); // 트렁크
+    g.add(this._plate(0.18, 0.22, 1.42, p.plastic, -1.76, 0.56, 0)); // 뒷범퍼
+    [-1, 1].forEach((side) => {
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.10, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x6b1414, emissive: 0x3d0606, roughness: 0.4 }));
+      tail.position.set(-1.78, 0.80, side * 0.5);
+      g.add(tail);
+    });
+    return g;
+  }
+
+  _part_shell_floor() {
+    const p = this.palette; const g = new THREE.Group();
+    g.add(this._plate(3.3, 0.06, 1.2, p.ironDark, -0.05, 0.31, 0));
+    g.add(this._plate(0.76, 0.05, 1.10, p.bay, 1.30, 0.50, 0)); // 엔진룸 바닥
+    [-1, 1].forEach((side) => {
+      g.add(this._plate(3.0, 0.09, 0.09, p.ironDark, -0.05, 0.24, side * 0.42)); // 프레임 레일
+    });
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, BODY_WIDTH + 0.1, 10), p.ironDark);
+    axle.rotation.x = Math.PI / 2;
+    axle.position.set(-1.10, WHEEL_R, 0);
+    g.add(axle);
+    return g;
+  }
+
+  _part_glass_front() {
+    const g = new THREE.Group();
+    g.add(makeQuad([0.772, 0.968, -0.60], [0.772, 0.968, 0.60],
+      [0.188, 1.478, 0.575], [0.188, 1.478, -0.575], this.palette.glass));
+    return g;
+  }
+  _part_glass_rear() {
+    const g = new THREE.Group();
+    g.add(makeQuad([-1.545, 1.335, -0.545], [-1.545, 1.335, 0.545],
+      [-1.782, 0.855, 0.52], [-1.782, 0.855, -0.52], this.palette.glass));
+    return g;
+  }
+  _glassSide(side) {
+    const g = new THREE.Group();
+    const z = side * (BODY_WIDTH / 2 + 0.006);
+    g.add(makeQuad([-0.78, 1.40, z], [-1.34, 1.35, z], [-1.34, 1.10, z], [-0.78, 1.03, z], this.palette.glass));
+    return g;
+  }
+  _part_glass_left() { return this._glassSide(-1); }
+  _part_glass_right() { return this._glassSide(1); }
+
+  _part_interior() {
+    const p = this.palette; const g = new THREE.Group();
+    [-0.16, 0.16].forEach((z) => {
+      g.add(this._plate(0.34, 0.42, 0.34, p.plastic, -0.30, 0.80, z));
+    });
+    const steering = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.025, 8, 20), p.plastic);
+    steering.position.set(0.12, 1.02, -0.34);
+    steering.rotation.y = Math.PI / 2;
+    steering.rotation.x = 0.45;
+    g.add(steering);
+    return g;
   }
 
   _part_cannon() {
@@ -1201,7 +1229,7 @@ export class CarModel {
     part.setHighlight(false);
 
     // 앞바퀴가 빠지면 차체가 앞으로 살짝 주저앉는다
-    if (id === 'wheel-set' || id === 'bolt-set') this.settlePitch = Math.max(this.settlePitch, 0.6);
+    if (id.startsWith('wheel-') || id.startsWith('bolt-')) this.settlePitch = Math.max(this.settlePitch, 0.6);
     return part;
   }
 

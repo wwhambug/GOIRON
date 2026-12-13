@@ -5,7 +5,7 @@ import { GameEngine } from '../src/game/engine.js';
 import { npcMessage, spikeWarnings } from '../src/game/npc.js';
 import { memoryStorage } from '../src/game/save.js';
 import { createState } from '../src/game/state.js';
-import { pickNode, screenToWorld, worldToScreen } from '../src/ui/skillmap.js';
+import { canvasPoint, pickNode, screenToWorld, worldToScreen } from '../src/ui/skillmap.js';
 import {
   carModel,
   formatWon,
@@ -44,7 +44,7 @@ test('carModel marks hittable and too-strong parts', () => {
   const engine = new GameEngine({ storage: memoryStorage() });
   engine.spawnCar(0);
   const car = carModel(engine);
-  assert.equal(car.parts.find((p) => p.partId === 'bolt-set').hittable, false, '손톱깎이는 클릭커 판정으론 약하다 (FP 절단은 느리게 가능)');
+  assert.equal(car.parts.find((p) => p.partId === 'bolt-left').hittable, false, '손톱깎이는 클릭커 판정으론 약하다 (FP 절단은 느리게 가능)');
   assert.equal(car.parts.find((p) => p.partId === 'engine-block').tooStrong, true);
   assert.equal(car.progressPercent, 0);
 });
@@ -80,4 +80,34 @@ test('npc tutorial and spike warning lines', () => {
   assert.ok(Array.isArray(spikeWarnings(42, new Date(Date.UTC(2026, 0, 1)))));
   state.debtRemaining = 0;
   assert.equal(npcMessage(state).kind, 'debt');
+});
+
+test('skillmap canvasPoint: CSS 표시 크기와 내부 해상도가 달라도 좌표가 맞는다', () => {
+  // 캔버스 내부 720x520, 화면 표시 828x598 (width:100%) — 예전엔 offsetX를 그대로 써서 어긋났다
+  const rect = { left: 100, top: 50, width: 828, height: 598 };
+  const center = canvasPoint(100 + 414, 50 + 299, rect, 720, 520);
+  assert.ok(Math.abs(center.x - 360) < 0.01);
+  assert.ok(Math.abs(center.y - 260) < 0.01);
+  const corner = canvasPoint(100 + 828, 50 + 598, rect, 720, 520);
+  assert.deepEqual(corner, { x: 720, y: 520 });
+});
+
+test('skillmap 구매: 포인트 있으면 인접 노드 구매, 없으면 adjacent 상태', () => {
+  const engine = new GameEngine({ storage: memoryStorage() });
+  let nodes = skillmapModel(engine, 3);
+  const ring1 = nodes.filter((n) => n.ring === 1);
+  assert.ok(ring1.length > 0);
+  assert.ok(ring1.every((n) => n.state === 'adjacent'), '포인트 0이면 점선(adjacent)');
+  assert.equal(engine.buyNode(ring1[0].id).ok, false);
+  engine.state.skillPoints = 5;
+  nodes = skillmapModel(engine, 3);
+  const target = nodes.find((n) => n.id === ring1[0].id);
+  assert.equal(target.state, 'purchasable');
+  const before = engine.state.skillPoints;
+  assert.equal(engine.buyNode(target.id).ok, true);
+  assert.equal(engine.state.skillPoints, before - target.cost);
+  nodes = skillmapModel(engine, 3);
+  assert.equal(nodes.find((n) => n.id === target.id).state, 'unlocked');
+  // 회수
+  assert.equal(engine.respec().ok, true);
 });

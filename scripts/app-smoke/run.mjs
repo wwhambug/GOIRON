@@ -214,6 +214,9 @@ for (const vis of game.carVisuals.values()) {
     integrityBaseline.set(`${vis.car.id}:${id}`, st.integrity.reduce((a, b) => a + b, 0));
   }
 }
+// E로 갈기 모드 전환 후 왼손 갈기 (잡기 모드에선 갈리지 않는다)
+for (const f of winListeners.keydown || []) f({ code: 'KeyE', preventDefault() {} });
+check('E 갈기 모드 전환', game.mode === 'grind', game.mode);
 for (const f of winListeners.mousedown || []) f({ button: 0, preventDefault() {} });
 check('왼손 갈기 모드', game.hands.left.mode === 'cut', game.hands.left.mode);
 for (let i = 0; i < 4000; i += 1) {
@@ -236,12 +239,10 @@ check('마우스로 지나간 재료 제거', removedMaterial > 0.01 || game.dro
   `깎인 재료 ${removedMaterial.toFixed(2)} · drops=${game.drops.length}`);
 check('절단 파이프라인 상태', allStates.length > 0 && allStates.every((st) => Number.isFinite(st.supportRatio)), `${allStates.length}개 부품`);
 
-// E 주머니 확인 패널
+// E로 잡기 모드 복귀 (주머니는 삭제됨)
 for (const f of winListeners.keydown || []) f({ code: 'KeyE', preventDefault() {} });
-check('E 주머니 열림', getEl('#pocket').classList.contains('open'));
-check('주머니 내용 렌더', getEl('#pocket-body').innerHTML.includes('주머니'));
-for (const f of winListeners.keydown || []) f({ code: 'KeyE', preventDefault() {} });
-check('E 주머니 닫힘', !getEl('#pocket').classList.contains('open'));
+check('E 잡기 모드 복귀', game.mode === 'grip', game.mode);
+check('모드 배지 갱신', getEl('#mode-badge').textContent.includes('잡기'));
 
 // 저울 앞 G 안내
 game.player.pos.x = 9.3; game.player.pos.z = -4; game.player.yaw = -Math.PI / 2; game.player.pitch = -0.2;

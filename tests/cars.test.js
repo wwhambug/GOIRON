@@ -28,8 +28,8 @@ test('tier unlock needs both tool power and cars destroyed', () => {
 test('higher tiers scale part weight and durability', () => {
   const compact = buildCar(tierDef(0));
   const bus = buildCar(tierDef(4));
-  const cDoor = compact.parts.find((p) => p.partId === 'door');
-  const bDoor = bus.parts.find((p) => p.partId === 'door');
+  const cDoor = compact.parts.find((p) => p.partId === 'door-left');
+  const bDoor = bus.parts.find((p) => p.partId === 'door-left');
   assert.ok(bDoor.weightKg > cDoor.weightKg);
   assert.ok(bDoor.maxHp > cDoor.maxHp);
   assert.ok(bus.parts.some((p) => p.partId === 'bus-door'));
@@ -40,10 +40,10 @@ test('hitPart damages, detaches at zero HP, rejects weak tools', () => {
   assert.equal(hitPart(car, 'engine-block', 1).ok, false);
   let result;
   for (let i = 0; i < 10 && !result?.detached; i++) {
-    result = hitPart(car, 'bolt-set', 1);
+    result = hitPart(car, 'bolt-left', 1);
   }
   assert.equal(result.detached, true);
-  assert.equal(hitPart(car, 'bolt-set', 1).reason, 'already-detached');
+  assert.equal(hitPart(car, 'bolt-left', 1).reason, 'already-detached');
 });
 
 test('destroying a car spawns the next and grants bonus points', () => {
@@ -90,12 +90,12 @@ test('rare car exclusive parts yield rare materials', () => {
   const engine = new GameEngine({ storage: memoryStorage() });
   engine.state.toolId = 'shredder';
   engine.currentCar = buildCar(
-    { name: '탱크', weightScale: 8, durabilityScale: 12, rewardScale: 60, partIds: ['armor-plate'] },
+    { name: '탱크', weightScale: 8, durabilityScale: 12, rewardScale: 60, partIds: ['armor-left'] },
     { rareKind: 'tank' },
   );
   engine.state.warehouseCapacityKg = 100000;
   let r;
-  for (let i = 0; i < 50 && !r?.detached; i++) r = engine.hitPart('armor-plate');
+  for (let i = 0; i < 50 && !r?.detached; i++) r = engine.hitPart('armor-left');
   assert.equal(r.detached, true);
   assert.ok(engine.state.inventory.titanium > 0);
 });

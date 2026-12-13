@@ -24,6 +24,7 @@ import {
   canPurchase,
   isVisible,
   listNodes,
+  neighborsOf,
   purchaseNode,
   respecLastNode,
   totalNodeEffects,
@@ -372,6 +373,9 @@ export class GameEngine {
       unlocked: node.id === 'core' || this.state.unlockedNodes.includes(node.id),
       visible: isVisible(this.state, node.id),
       purchasable: canPurchase(this.state, node.id).ok,
+      adjacent: neighborsOf(node.id).some(
+        (n) => n === 'core' || this.state.unlockedNodes.includes(n),
+      ),
       isLastUnlocked:
         this.state.unlockedNodes[this.state.unlockedNodes.length - 1] === node.id,
     }));

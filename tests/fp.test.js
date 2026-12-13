@@ -24,7 +24,7 @@ import {
 } from '../src/fp/logic.js';
 
 test('sand work: 약한 도구는 오래 걸리지만 개노가다로 끝까지 뜯는다', () => {
-  const weakDoor = createWorkState({ partId: 'door', requiredPower: 3 });
+  const weakDoor = createWorkState({ partId: 'door-left', requiredPower: 3 });
   assert.equal(weakDoor.kind, 'sand');
   applySand(weakDoor, 3000, 1); // 핀셋/칫솔로 문지르기
   assert.ok(workProgress(weakDoor) < 0.3, '약한 도구는 느리다');
@@ -32,13 +32,13 @@ test('sand work: 약한 도구는 오래 걸리지만 개노가다로 끝까지 
   assert.equal(weakDone.done, true, '그래도 언젠간 떨어진다');
   assert.equal(isLoosened(weakDoor), true);
 
-  const strongDoor = createWorkState({ partId: 'door', requiredPower: 3 });
+  const strongDoor = createWorkState({ partId: 'door-left', requiredPower: 3 });
   applySand(strongDoor, 3000, 3); // 렌치
   assert.ok(workProgress(strongDoor) > 0.5, '맞는 도구는 빠르다');
 });
 
 test('bolt work: 볼트 개수만큼 풀려야 떨어진다', () => {
-  const bolts = createWorkState({ partId: 'bolt-set', requiredPower: 1 });
+  const bolts = createWorkState({ partId: 'bolt-left', requiredPower: 1 });
   assert.equal(bolts.kind, 'bolt');
   assert.equal(bolts.boltsTotal, 3);
   applyBoltTurn(bolts, Math.PI * 4, 1); // 볼트 1개 분량(2바퀴)

@@ -61,30 +61,42 @@ function centerMountCells() {
 
 /** 부품별 앵커 셀 목록. 힌지/마운트/볼트 위치를 흉내낸다. */
 export function anchorsForPart(partId) {
-  switch (partId) {
+  if (partId === 'shell-left' || partId === 'shell-right') return edgeCells('bottom');
+  const base = partId.replace(/-(left|right)$/, '');
+  switch (base) {
     case 'door':
     case 'bus-door':
-    case 'armor-plate':
+    case 'armor':
       return edgeCells('left'); // 경첩 쪽 변 전체
     case 'hood':
     case 'sunroof':
     case 'aircon-unit':
-      return edgeCells('top'); // 뒤쪽 경첩
+    case 'shell-roof':
+      return edgeCells('top');
     case 'bumper':
     case 'chrome-trim':
-      return cornerCells(2); // 양끝 고정
-    case 'wheel-set':
-    case 'bolt-set':
+    case 'glass-front':
+    case 'glass-rear':
+      return cornerCells(2);
+    case 'wheel':
+    case 'wheel-rear':
+    case 'bolt':
     case 'turbo':
     case 'catalytic':
     case 'alternator':
-      return centerMountCells(); // 허브/마운트 중심
+      return centerMountCells();
+    case 'glass':
+      return edgeCells('bottom');
     case 'engine-block':
     case 'gearbox':
     case 'v8-engine':
     case 'cannon':
     case 'chassis':
-      return [...edgeCells('bottom'), ...cornerCells(2)]; // 하부 마운트
+    case 'shell-front':
+    case 'shell-rear':
+    case 'shell-floor':
+    case 'interior':
+      return [...edgeCells('bottom'), ...cornerCells(2)];
     default:
       return boltCells();
   }
@@ -171,16 +183,18 @@ export function analyzeSupport(state) {
     null,
   );
   const supportRatio = main ? main.anchors / state.anchorTotal : 0;
+  // free(떨어진 부품 재절단): 차체 앵커가 없으므로 본체에서 분리된
+  // 덩어리는 전부 조각으로 떨어진다.
   const chunks = components.filter(
-    (c) => c !== main && c.anchors === 0 && c.cells.length >= CHUNK_MIN_CELLS,
+    (c) => c !== main && (state.free || c.anchors === 0) && c.cells.length >= CHUNK_MIN_CELLS,
   );
   return {
     intactCells,
     mainCells: main ? main.cells.length : 0,
     mainAnchors: main ? main.anchors : 0,
-    supportRatio,
-    loose: intactCells > 0 && supportRatio <= LOOSE_SUPPORT_RATIO,
-    shouldFall: intactCells > 0 && (!main || main.anchors === 0),
+    supportRatio: state.free ? 1 : supportRatio,
+    loose: !state.free && intactCells > 0 && supportRatio <= LOOSE_SUPPORT_RATIO,
+    shouldFall: !state.free && intactCells > 0 && (!main || main.anchors === 0),
     consumed: intactCells <= CUT_GRID * CUT_GRID * CONSUMED_RATIO,
     chunks,
   };
@@ -281,11 +295,9 @@ export function applyRip(state, pullPx, holdSeconds) {
 
 export const ONE_HAND_LIMIT_KG = 14;
 export const TWO_HAND_LIMIT_KG = 45;
-export const POCKET_LIMIT_KG = 1.2;
 
-/** @returns {'pocket'|'one'|'two'|'too-heavy'} */
+/** @returns {'one'|'two'|'too-heavy'} 작은 조각도 손으로 든다 (주머니 없음) */
 export function handsNeeded(weightKg) {
-  if (weightKg <= POCKET_LIMIT_KG) return 'pocket';
   if (weightKg <= ONE_HAND_LIMIT_KG) return 'one';
   if (weightKg <= TWO_HAND_LIMIT_KG) return 'two';
   return 'too-heavy';
@@ -356,4 +368,95 @@ export function isOverBagMouth(partPos, bagMouthPos, mouthRadius = 0.82) {
 export function isOverScale(partPos, scalePos, platformRadius = 1.35) {
   const horizontal = Math.hypot(partPos.x - scalePos.x, partPos.z - scalePos.z);
   return horizontal <= platformRadius && partPos.y <= 2.2;
+}
+
+/* ------------------------------------------------------------------ */
+/* 모드 분리: E = 갈기/잡기 전환. 두 시스템은 절대 겹치지 않는다.        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 현재 모드에서 클릭이 무슨 동작인지 결정한다.
+ *  - grind(갈기): 차 부품/떨어진 부품/손에 든 부품 = 절단만. 잡기 없음.
+ *  - grip(잡기): 부품 잡기(양손 뜯기), 떨어진 부품 들기, 가방, NPC. 절단 없음.
+ * @returns {'cut'|'grip-part'|'hold-drop'|'bag'|'npc'|null}
+ */
+export function resolveHandAction(mode, targetType) {
+  if (!targetType) return null;
+  if (mode === 'grind') {
+    return targetType === 'part' || targetType === 'drop' ? 'cut' : null;
+  }
+  switch (targetType) {
+    case 'part': return 'grip-part';
+    case 'drop': return 'hold-drop';
+    case 'bag': return 'bag';
+    case 'npc': return 'npc';
+    default: return null;
+  }
+}
+
+export function toggleMode(mode) {
+  return mode === 'grind' ? 'grip' : 'grind';
+}
+
+/* ------------------------------------------------------------------ */
+/* 지지 약화 → 휘어짐 (무게중심 vs 지지중심 토크)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 절단 분포에서 부품이 어느 쪽으로 얼마나 휘는지 계산한다.
+ *  - 지지중심: 본체에 남은 앵커 셀들의 중심
+ *  - 무게중심: 본체 셀들의 중심
+ *  - 무게중심이 지지중심에서 벗어난 쪽으로 처진다. 벗어남이 클수록,
+ *    지지 잔여율이 낮을수록 각도·처짐·흔들림이 커진다.
+ * direction: UV 공간에서 처지는 방향 (x: 오른쪽+, y: 아래+).
+ * angleRad: 최대 약 0.42rad(24°)까지 점진적으로 휜다.
+ */
+export function supportBend(state) {
+  const components = intactComponents(state);
+  const main = components.reduce(
+    (best, c) => (!best || c.cells.length > best.cells.length ? c : best),
+    null,
+  );
+  if (!main || main.cells.length === 0) {
+    return { angleRad: 0, direction: { x: 0, y: 1 }, sag: 0, wobbleAmp: 0, supportRatio: 0, loose: false, torque: 0 };
+  }
+  let mx = 0; let my = 0; let ax = 0; let ay = 0; let anchors = 0;
+  for (const idx of main.cells) {
+    const x = (idx % CUT_GRID) / (CUT_GRID - 1);
+    const y = Math.floor(idx / CUT_GRID) / (CUT_GRID - 1);
+    mx += x; my += y;
+    if (state.anchorMask[idx]) { ax += x; ay += y; anchors += 1; }
+  }
+  mx /= main.cells.length; my /= main.cells.length;
+  const supportRatio = anchors / state.anchorTotal;
+  if (anchors === 0) {
+    return { angleRad: 0.42, direction: { x: 0, y: 1 }, sag: 0.16, wobbleAmp: 0.03, supportRatio: 0, loose: true, torque: 1 };
+  }
+  ax /= anchors; ay /= anchors;
+  const dx = mx - ax;
+  const dy = my - ay;
+  const torque = Math.hypot(dx, dy); // 0(균형) ~ 0.7+
+  const weakness = 1 - supportRatio;
+  // 약해질수록 비선형으로 더 휜다. 멀쩡할 땐 거의 안 휘고, 임계 근처에서 확 처진다.
+  const angleRad = Math.min(0.42, torque * 1.15 * weakness * weakness + Math.max(0, 0.35 - supportRatio) * 0.55);
+  const len = torque || 1;
+  return {
+    angleRad,
+    direction: torque > 0.001 ? { x: dx / len, y: dy / len } : { x: 0, y: 1 },
+    sag: Math.min(0.16, angleRad * 0.38),
+    wobbleAmp: supportRatio <= LOOSE_SUPPORT_RATIO ? (LOOSE_SUPPORT_RATIO - supportRatio + 0.04) * 0.09 : 0,
+    supportRatio,
+    loose: supportRatio <= LOOSE_SUPPORT_RATIO,
+    torque,
+  };
+}
+
+/** 긁힌 자국 스타일: 깊어질수록 넓고 밝아진다 (밝은 금속 노출). */
+export function scratchStyle(depthRatio) {
+  const d = Math.max(0, Math.min(1, depthRatio));
+  return {
+    widthPx: 2 + d * 9,
+    brightness: 0.35 + d * 0.65,
+    sparkCount: Math.round(2 + d * 7),
+  };
 }

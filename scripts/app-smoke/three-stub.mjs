@@ -18,3 +18,11 @@ export class WebGLRenderer {
   }
   dispose() {}
 }
+
+/* 뮤즈 쪽 환경 반사광(PMREM)용 스텁 — 헤드리스에선 텍스처 없이 통과 */
+export class PMREMGenerator {
+  constructor(renderer) { this.renderer = renderer; }
+  fromScene() { return { texture: null }; }
+  fromEquirectangular() { return { texture: null }; }
+  dispose() {}
+}

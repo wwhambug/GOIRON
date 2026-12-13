@@ -41,7 +41,7 @@ export function mountUi(root, engine, { onToolChanged = () => {} } = {}) {
     <section class="panel skillmap">
       <h2>스킬맵 <span class="muted" id="ui-sp"></span></h2>
       <canvas id="ui-skill-canvas" width="720" height="520"></canvas>
-      <div class="muted">드래그 이동 · 휠 줌 · 빛나는 노드 클릭 구매 · 최근 노드 클릭 회수(왕고철 수수료)</div>
+      <div class="muted">드래그 이동 · 휠 줌 · 빛나는 노드 클릭 구매 · 점선 노드는 포인트 부족 · 최근 노드 클릭 회수(왕고철 수수료)</div>
       <div id="ui-node-info"></div>
     </section>
     <section class="panel log" id="ui-log" aria-live="polite"></section>
@@ -181,6 +181,22 @@ export function mountUi(root, engine, { onToolChanged = () => {} } = {}) {
     render();
   };
 
+  const REASON_TEXT = {
+    'not-enough-points': '스킬포인트가 부족해요 (고철을 팔아 벌거나 완파 보너스)',
+    'not-adjacent': '이미 해금한 노드에 붙은 노드만 살 수 있어요',
+    'already-unlocked': '이미 해금한 노드예요 (최근 노드만 회수 가능)',
+    'invalid-node': '살 수 없는 노드예요',
+  };
+  function nodeInfoText(node) {
+    const stateText = node.unlocked
+      ? (node.isLastUnlocked ? '해금됨 · 클릭하면 회수' : '해금됨')
+      : node.purchasable
+        ? '구매 가능 · 클릭!'
+        : node.adjacent
+          ? `포인트 부족 (보유 ${Math.floor(engine.state.skillPoints)}pt)`
+          : '아직 닿지 않음';
+    return `${node.label} · ${node.effectText} · 비용 ${node.cost}pt · ${stateText}`;
+  }
   attachSkillmap($('#ui-skill-canvas'), () => nodesCache, (node) => {
     const info = $('#ui-node-info');
     if (node.isLastUnlocked) {
@@ -190,13 +206,22 @@ export function mountUi(root, engine, { onToolChanged = () => {} } = {}) {
         : '회수할 노드가 없어요');
     } else if (node.purchasable) {
       const r = engine.buyNode(node.id);
-      log(r.ok ? `${node.label} 해금! ${node.effectText}` : `구매 실패: ${r.reason}`);
+      log(r.ok ? `${node.label} 해금! ${node.effectText}` : `구매 실패: ${REASON_TEXT[r.reason] ?? r.reason}`);
     } else {
-      info.textContent = `${node.label} · ${node.effectText} · 비용 ${node.cost}pt`;
+      // 클릭이 먹통으로 느껴지지 않게 이유를 항상 보여준다
+      log(node.adjacent
+        ? `${node.label}: 스킬포인트 ${node.cost}pt 필요 (보유 ${Math.floor(engine.state.skillPoints)}pt)`
+        : node.unlocked
+          ? `${node.label}: 이미 해금됨`
+          : `${node.label}: 해금한 노드에 붙은 노드부터 사야 해요`);
+      info.textContent = nodeInfoText(node);
       return;
     }
-    info.textContent = `${node.label} · ${node.effectText}`;
     render();
+    const fresh = nodesCache.find((n) => n.id === node.id);
+    info.textContent = fresh ? nodeInfoText(fresh) : '';
+  }, (node) => {
+    $('#ui-node-info').textContent = node ? nodeInfoText(node) : '';
   });
 
   bus.on('car:destroyed', (e) => {

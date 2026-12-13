@@ -109,7 +109,16 @@ export function nodeEffectText(node) {
     .join(' · ');
 }
 
-export function skillmapModel(engine, maxRing = 6) {
+export function skillmapModel(engine, maxRing = null) {
+  // 무한 맵: 해금한 최대 링 + 2까지 동적으로 확장 (최소 6링)
+  if (maxRing == null) {
+    let unlockedMax = 0;
+    for (const id of engine.state.unlockedNodes) {
+      const m = /r(\d+)/.exec(id);
+      if (m) unlockedMax = Math.max(unlockedMax, +m[1]);
+    }
+    maxRing = Math.max(6, unlockedMax + 2);
+  }
   return engine.skillNodes(maxRing).map((node) => ({
     ...node,
     label: nodeLabel(node),
@@ -118,8 +127,10 @@ export function skillmapModel(engine, maxRing = 6) {
       ? 'unlocked'
       : node.purchasable
         ? 'purchasable'
-        : node.visible
-          ? 'visible'
-          : 'fog',
+        : node.adjacent
+          ? 'adjacent' // 붙어 있지만 포인트 부족 — 점선 링으로 표시
+          : node.visible
+            ? 'visible'
+            : 'fog',
   }));
 }

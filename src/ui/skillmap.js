@@ -28,6 +28,18 @@ export function nodeRadius(node) {
 }
 
 /** Nearest visible node within its radius of a world point, or null. */
+/**
+ * 포인터 이벤트 좌표를 캔버스 내부 픽셀 좌표로 변환한다.
+ * 캔버스는 CSS width:100%로 표시 크기가 내부 해상도(720×520)와 다르므로
+ * offsetX를 그대로 쓰면 클릭 위치가 어긋난다 (스킬맵 클릭 버그의 원인).
+ */
+export function canvasPoint(clientX, clientY, rect, canvasWidth, canvasHeight) {
+  return {
+    x: ((clientX - rect.left) / rect.width) * canvasWidth,
+    y: ((clientY - rect.top) / rect.height) * canvasHeight,
+  };
+}
+
 export function pickNode(nodes, worldPoint) {
   let best = null;
   let bestDist = Infinity;
@@ -36,7 +48,7 @@ export function pickNode(nodes, worldPoint) {
     const dx = node.position.x - worldPoint.x;
     const dy = node.position.y - worldPoint.y;
     const dist = Math.hypot(dx, dy);
-    if (dist <= nodeRadius(node) + 0.4 && dist < bestDist) {
+    if (dist <= nodeRadius(node) + 0.8 && dist < bestDist) {
       best = node;
       bestDist = dist;
     }
@@ -91,9 +103,18 @@ export function drawSkillmap(ctx, nodes, view, { width, height, selectedId = nul
   for (const node of nodes) {
     if (!node.visible && !node.unlocked) continue;
     const p = worldToScreen(node.position, view);
-    const r = nodeRadius(node) * view.scale * 0.55;
+    const r = Math.max(7, nodeRadius(node) * view.scale * 0.62);
     const color = nodeColor(node);
 
+    if (node.state === 'adjacent') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.45, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     if (node.state === 'purchasable') {
       const pulse = 1 + Math.sin(time / 300) * 0.15;
       ctx.strokeStyle = color;
@@ -141,43 +162,58 @@ export function drawSkillmap(ctx, nodes, view, { width, height, selectedId = nul
  * Interactive canvas: drag to pan, wheel to zoom, click a node.
  * onNodeClick(node) fires for clicks that were not drags.
  */
-export function attachSkillmap(canvas, getNodes, onNodeClick) {
-  const view = { scale: 7, offsetX: canvas.width / 2, offsetY: canvas.height / 2 };
+export function attachSkillmap(canvas, getNodes, onNodeClick, onHover = () => {}) {
+  const view = { scale: 13, offsetX: canvas.width / 2, offsetY: canvas.height / 2 };
   let selectedId = null;
+  let hoverId = null;
   let drag = null;
 
   function frame(time) {
-    const ctx = canvas.getContext('2d');
-    drawSkillmap(ctx, getNodes(), view, {
-      width: canvas.width,
-      height: canvas.height,
-      selectedId,
-      time,
-    });
+    // 장부가 닫혀 캔버스가 안 보이면 그리지 않는다 (상시 RAF 낭비 방지)
+    if (canvas.offsetParent !== null) {
+      const ctx = canvas.getContext('2d');
+      drawSkillmap(ctx, getNodes(), view, {
+        width: canvas.width,
+        height: canvas.height,
+        selectedId: hoverId ?? selectedId,
+        time,
+      });
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
+  const point = (e) => canvasPoint(
+    e.clientX, e.clientY, canvas.getBoundingClientRect(), canvas.width, canvas.height,
+  );
+
   canvas.addEventListener('pointerdown', (e) => {
-    drag = { x: e.offsetX, y: e.offsetY, moved: false };
+    const p = point(e);
+    drag = { x: p.x, y: p.y, moved: false };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    const dx = e.offsetX - drag.x;
-    const dy = e.offsetY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    const p = point(e);
+    if (!drag) {
+      const node = pickNode(getNodes(), screenToWorld(p, view));
+      hoverId = node?.id ?? null;
+      canvas.style.cursor = node ? 'pointer' : 'grab';
+      onHover(node);
+      return;
+    }
+    const dx = p.x - drag.x;
+    const dy = p.y - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
     if (drag.moved) {
       view.offsetX += dx;
       view.offsetY += dy;
-      drag.x = e.offsetX;
-      drag.y = e.offsetY;
+      drag.x = p.x;
+      drag.y = p.y;
     }
   });
   canvas.addEventListener('pointerup', (e) => {
     if (drag && !drag.moved) {
-      const world = screenToWorld({ x: e.offsetX, y: e.offsetY }, view);
-      const node = pickNode(getNodes(), world);
+      const node = pickNode(getNodes(), screenToWorld(point(e), view));
       selectedId = node?.id ?? null;
       if (node) onNodeClick(node);
     }
@@ -185,12 +221,13 @@ export function attachSkillmap(canvas, getNodes, onNodeClick) {
   });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    const p = point(e);
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const before = screenToWorld({ x: e.offsetX, y: e.offsetY }, view);
-    view.scale = Math.min(24, Math.max(2.5, view.scale * factor));
+    const before = screenToWorld(p, view);
+    view.scale = Math.min(30, Math.max(4, view.scale * factor));
     const after = worldToScreen(before, view);
-    view.offsetX += e.offsetX - after.x;
-    view.offsetY += e.offsetY - after.y;
+    view.offsetX += p.x - after.x;
+    view.offsetY += p.y - after.y;
   }, { passive: false });
 
   return { view };

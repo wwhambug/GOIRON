@@ -1,4 +1,4 @@
-import { CAR_TIERS, MATERIAL_IDS, PART_BY_ID, RARE_CARS } from '../shared/constants.js';
+import { CAR_TIERS, MATERIAL_IDS, PART_BY_ID, RARE_CARS, SHELL_PART_IDS } from '../shared/constants.js';
 import { dailyMultiplier } from './economy.js';
 import { rngFor } from './rng.js';
 import { currentTool } from './state.js';
@@ -35,7 +35,7 @@ export function partMaxHp(part, durabilityScale) {
  * def is a CAR_TIERS or RARE_CARS entry.
  */
 export function buildCar(def, { rareKind = null } = {}) {
-  const parts = def.partIds.map((partId) => {
+  const parts = [...def.partIds, ...SHELL_PART_IDS].map((partId) => {
     const part = PART_BY_ID[partId];
     const maxHp = partMaxHp(part, def.durabilityScale);
     return {
