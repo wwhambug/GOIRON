@@ -1,5 +1,5 @@
 import { GameEngine } from './game/engine.js';
-import { initScene } from './scene/stub.js';
+import { initScene } from './scene/index.js';
 import { mountUi } from './ui/app.js';
 import { formatWon } from './ui/viewmodel.js';
 
